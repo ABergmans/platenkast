@@ -34,6 +34,11 @@ div.hoes{background:radial-gradient(circle,#fff 0 3%,var(--l) 4% 17%,#161616 18%
 .info{padding:10px;font-size:.9rem}
 .info b{display:block;font-size:1.05rem}
 .info button{margin:8px 6px 0 0;min-width:44px}
+.foto{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+.knop{position:relative;display:flex;align-items:center;justify-content:center;min-height:48px;border:2px solid var(--acc);border-radius:14px;font-weight:800;cursor:pointer}
+.knop input{position:absolute;inset:0;width:100%;opacity:0}
+.knop:focus-within{outline:3px solid var(--l)}
+#voorbeeld{width:140px;aspect-ratio:1;object-fit:cover;border-radius:12px;margin-top:8px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -59,7 +64,13 @@ div.hoes{background:radial-gradient(circle,#fff 0 3%,var(--l) 4% 17%,#161616 18%
       <label>💿 Naam van de plaat<input name="titel" required></label>
       <label>📅 Jaartal<input name="jaar" type="number" inputmode="numeric" min="1900" max="2100"></label>
       <label>🛒 Aanschafdatum<input name="aangeschaft" type="date"></label>
-      <label>📸 Hoes (optioneel)<input name="hoes" type="file" accept="image/*"></label>
+      <div>📸 Hoes (optioneel)
+        <div class="foto">
+          <label class="knop">📷 Maak foto<input name="camera" type="file" accept="image/*" capture="environment"></label>
+          <label class="knop">🖼️ Kies foto<input name="hoes" type="file" accept="image/*"></label>
+        </div>
+        <img id="voorbeeld" alt="Voorbeeld van de hoes" hidden>
+      </div>
       <label class="check"><input name="tweedehands" type="checkbox"> ♻️ Tweedehands</label>
       <button class="primary">💾 Opslaan</button>
       <button type="button" id="annuleer">✖️ Annuleren</button>
@@ -156,8 +167,21 @@ function teken(){
   }));
 }
 
+function voorbeeld(src){
+  $("voorbeeld").hidden=!src;
+  if(src) $("voorbeeld").src=src; else $("voorbeeld").removeAttribute("src");
+}
+for(const [naam,ander] of [["camera","hoes"],["hoes","camera"]]){
+  form.elements[naam].onchange=e=>{
+    const f=e.target.files[0];
+    if(!f)return;
+    form.elements[ander].value="";
+    voorbeeld(URL.createObjectURL(f));
+  };
+}
+
 function open(p){
-  form.reset(); bewerk=p; form.hidden=false;
+  form.reset(); bewerk=p; form.hidden=false; voorbeeld(p?.hoes);
   if(p) for(const k of ["artiest","titel","jaar","aangeschaft"]) form.elements[k].value=p[k]||"";
   if(p) form.tweedehands.checked=p.tweedehands;
   form.scrollIntoView();
@@ -178,7 +202,7 @@ form.onsubmit=async e=>{
   e.preventDefault();
   const knop=e.submitter; knop.disabled=true;
   try{
-    const v=form.elements, file=v.hoes.files[0];
+    const v=form.elements, file=v.camera.files[0]||v.hoes.files[0];
     const data={owner:ik.uid,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
       aangeschaft:v.aangeschaft.value,tweedehands:v.tweedehands.checked,
       hoes:file?await verklein(file):(bewerk?.hoes||"")};
