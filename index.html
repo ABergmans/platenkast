@@ -113,7 +113,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,onSnapshot,query,where,writeBatch,arrayUnion,arrayRemove} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,onSnapshot,query,where,writeBatch,arrayUnion,arrayRemove,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // Firebase-config
 const firebaseConfig={
@@ -150,6 +150,7 @@ onAuthStateChanged(auth,async u=>{
       s=await getDoc(ref);
     }
     profiel=s.data();
+    updateDoc(ref,{laatst:serverTimestamp()}).catch(e=>console.warn("Inlogtijd niet opgeslagen",e));
     $("in").hidden=true; $("uit").hidden=false; $("wie").textContent=profiel.naam;
     if(!admin&&profiel.geblokkeerd){$("melding").textContent="🚫 Je account is geblokkeerd door de beheerder.";return}
     $("app").hidden=false; $("beheerBtn").hidden=!admin;
@@ -352,6 +353,7 @@ async function beheer(){
     el("button",{textContent:"📊 Download Excel",className:"primary",onclick:e=>exporteer(e.currentTarget)}),
     ...(anderen.length?anderen.map(g=>el("div",{},
       el("h3",{textContent:g.naam+" ("+g.email+")"}),
+      el("p",{textContent:"🕒 Laatst ingelogd: "+(g.laatst?g.laatst.toDate().toLocaleString("nl-NL",{dateStyle:"medium",timeStyle:"short"}):"nog niet geregistreerd")}),
       vink("🚫 Geblokkeerd",!!g.geblokkeerd,()=>updateDoc(doc(db,"users",g.id),{geblokkeerd:!g.geblokkeerd})),
       ...anderen.filter(x=>x.id!==g.id).map(x=>vink("👀 Kijkt samen met "+x.naam,g.mag.includes(x.id),()=>koppel(g.id,x.id,g.mag.includes(x.id)))),
       el("button",{textContent:"🗑️ Verwijder gebruiker",onclick:e=>verwijder(g,alle,e.currentTarget)})
