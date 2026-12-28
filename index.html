@@ -2,43 +2,48 @@
 <html lang="nl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Mijn platenkast</title>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light;--bg:#e9eef0;--card:#fff;--ink:#14201f;--acc:#0f6b66;--label:#e8a21a}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#121b1b;--card:#1c2929;--ink:#e6efed;--acc:#4fc0b6}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px 'Bricolage Grotesque',system-ui,sans-serif}
-main,header{max-width:900px;margin:auto;padding:16px}
-header{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-h1{margin:0 auto 0 0;font-size:2rem;font-weight:800}
-input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid #8886;border-radius:6px;padding:9px}
-button{cursor:pointer}
-.primary{background:var(--acc);border-color:var(--acc);color:var(--card)}
-form,.box{background:var(--card);padding:14px;border-radius:10px;margin-bottom:16px}
-form{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
-label{display:grid;gap:4px;font-size:.85rem}
-.check{display:flex;align-items:center;gap:8px}
-#bar{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
-#zoek{flex:1}
-#kast{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
-.lp{background:var(--card);border-radius:4px;overflow:hidden}
+:root{color-scheme:light;--bg:#fff4e6;--card:#fff;--ink:#2b1640;--acc:#c0206a;--l:#ffd23f}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#1a0f2b;--card:#2b1b45;--ink:#fbeeff;--acc:#d42f7a}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px 'Bricolage Grotesque',system-ui,sans-serif;padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+header{background:linear-gradient(120deg,#6a1fc2,#d42f7a 55%,#f0701c);color:#fff;display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:calc(14px + env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 14px max(14px,env(safe-area-inset-left))}
+h1{margin:0 auto 0 0;font-size:1.7rem;font-weight:800}
+#wie{width:100%;order:3;font-size:.9rem}
+main{max-width:900px;margin:auto;padding:14px max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left))}
+input,select,button{font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:2px solid #a45bd655;border-radius:14px;padding:9px 12px;min-height:44px;max-width:100%}
+input[type=date]{-webkit-appearance:none;appearance:none;width:100%}
+input[type=checkbox]{width:24px;height:24px;min-height:0;accent-color:var(--acc)}
+button{cursor:pointer;touch-action:manipulation;font-weight:800}
+.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+form,.box{background:var(--card);padding:14px;border-radius:18px;margin-bottom:16px}
+form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));scroll-margin-top:12px}
+label{display:grid;gap:4px;font-size:.9rem;min-width:0}
+.check{display:flex;align-items:center;gap:10px;min-height:44px}
+#bar{display:grid;gap:8px}
+#nieuw{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom));border-radius:99px;padding:14px 22px;box-shadow:0 6px 20px #0006;z-index:2}
+#kast{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.lp{--k:#6a1fc2;background:var(--card);border-radius:16px;overflow:hidden;border-bottom:6px solid var(--k);min-width:0;overflow-wrap:anywhere}
+.lp:nth-child(4n+2){--k:#d42f7a}.lp:nth-child(4n+3){--k:#f0701c}.lp:nth-child(4n){--k:#119c93}
 .hoes{aspect-ratio:1;width:100%;object-fit:cover;display:block}
-div.hoes{background:radial-gradient(circle,var(--card) 0 3%,var(--label) 4% 17%,#161616 18% 46%,transparent 47%),var(--acc)}
-.info{padding:8px;font-size:.85rem}
-.info b{display:block;font-size:1rem}
-.info button{padding:3px 8px;margin:6px 4px 0 0}
+div.hoes{background:radial-gradient(circle,#fff 0 3%,var(--l) 4% 17%,#161616 18% 46%,transparent 47%),var(--k)}
+.info{padding:10px;font-size:.9rem}
+.info b{display:block;font-size:1.05rem}
+.info button{margin:8px 6px 0 0;min-width:44px}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <header>
-  <h1>Platenkast</h1>
+  <h1>🎶 Platenkast</h1>
   <span id="wie"></span>
-  <button id="beheerBtn" hidden>Beheer</button>
-  <button id="uit" hidden>Uitloggen</button>
-  <button id="in" class="primary">Inloggen met Google</button>
+  <button id="beheerBtn" hidden>⚙️ Beheer</button>
+  <button id="uit" hidden>👋 Uitloggen</button>
+  <button id="in" class="primary">🔑 Inloggen met Google</button>
 </header>
 <main>
   <p id="melding" role="status"></p>
@@ -46,18 +51,18 @@ div.hoes{background:radial-gradient(circle,var(--card) 0 3%,var(--label) 4% 17%,
   <div id="app" hidden>
     <div id="bar">
       <select id="kies" aria-label="Verzameling"></select>
-      <input id="zoek" placeholder="Zoek artiest of plaat" aria-label="Zoeken">
-      <button id="nieuw" class="primary">Plaat toevoegen</button>
+      <input id="zoek" type="search" placeholder="🔍 Zoek artiest of plaat" aria-label="Zoeken">
+      <button id="nieuw" class="primary">➕ Plaat</button>
     </div>
     <form id="form" hidden>
-      <label>Artiest (optioneel)<input name="artiest"></label>
-      <label>Naam van de plaat<input name="titel" required></label>
-      <label>Jaartal<input name="jaar" type="number" min="1900" max="2100"></label>
-      <label>Aanschafdatum<input name="aangeschaft" type="date"></label>
-      <label>Hoes (optioneel)<input name="hoes" type="file" accept="image/*"></label>
-      <label class="check"><input name="tweedehands" type="checkbox"> Tweedehands</label>
-      <button class="primary">Opslaan</button>
-      <button type="button" id="annuleer">Annuleren</button>
+      <label>🎤 Artiest (optioneel)<input name="artiest"></label>
+      <label>💿 Naam van de plaat<input name="titel" required></label>
+      <label>📅 Jaartal<input name="jaar" type="number" inputmode="numeric" min="1900" max="2100"></label>
+      <label>🛒 Aanschafdatum<input name="aangeschaft" type="date"></label>
+      <label>📸 Hoes (optioneel)<input name="hoes" type="file" accept="image/*"></label>
+      <label class="check"><input name="tweedehands" type="checkbox"> ♻️ Tweedehands</label>
+      <button class="primary">💾 Opslaan</button>
+      <button type="button" id="annuleer">✖️ Annuleren</button>
     </form>
     <p id="aantal"></p>
     <div id="kast"></div>
@@ -85,7 +90,7 @@ const $=id=>document.getElementById(id), form=$("form");
 let ik,profiel,admin,lijst=[],stop,bewerk=null;
 
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
-const fout=e=>$("melding").textContent="Dat lukte niet: "+(e.code||e.message);
+const fout=e=>$("melding").textContent="⚠️ Dat lukte niet: "+(e.code||e.message);
 
 $("in").onclick=()=>signInWithPopup(auth,new GoogleAuthProvider()).catch(fout);
 $("uit").onclick=()=>signOut(auth).then(()=>location.reload());
@@ -102,7 +107,7 @@ onAuthStateChanged(auth,async u=>{
     }
     profiel=s.data();
     $("in").hidden=true; $("uit").hidden=false; $("wie").textContent=profiel.naam;
-    if(!admin&&!profiel.ok){$("melding").textContent="Je account wacht op goedkeuring van de beheerder.";return}
+    if(!admin&&!profiel.ok){$("melding").textContent="⏳ Je account wacht op goedkeuring van de beheerder.";return}
     $("app").hidden=false; $("beheerBtn").hidden=!admin;
     await vulKeuze(); toon();
   }catch(e){fout(e)}
@@ -116,7 +121,7 @@ async function vulKeuze(){
   let anderen;
   if(admin) anderen=(await gebruikers()).filter(g=>g.id!==ik.uid);
   else anderen=(await Promise.all((profiel.mag||[]).map(id=>getDoc(doc(db,"users",id))))).filter(s=>s.exists()).map(s=>({id:s.id,...s.data()}));
-  $("kies").replaceChildren(new Option("Mijn platen",ik.uid),...anderen.map(g=>new Option("Platen van "+g.naam,g.id)));
+  $("kies").replaceChildren(new Option("🏠 Mijn platen",ik.uid),...anderen.map(g=>new Option("👥 Platen van "+g.naam,g.id)));
   $("kies").value=huidig;
 }
 
@@ -137,15 +142,15 @@ $("zoek").oninput=teken;
 function teken(){
   const q=$("zoek").value.toLowerCase();
   const zicht=lijst.filter(p=>(p.artiest+" "+p.titel).toLowerCase().includes(q));
-  $("aantal").textContent=zicht.length?zicht.length+(zicht.length===1?" plaat":" platen"):"Geen platen gevonden.";
+  $("aantal").textContent=zicht.length?"💿 "+zicht.length+(zicht.length===1?" plaat":" platen"):"🙈 Geen platen gevonden.";
   $("kast").replaceChildren(...zicht.map(p=>{
     const info=el("div",{className:"info"},
-      el("b",{textContent:p.titel}), el("div",{textContent:p.artiest}),
-      el("div",{textContent:[p.jaar,p.tweedehands?"2e hands":""].filter(Boolean).join(", ")}),
-      el("div",{textContent:p.aangeschaft?"Gekocht "+p.aangeschaft.split("-").reverse().join("-"):""}));
+      el("b",{textContent:p.titel}), el("div",{textContent:p.artiest?"🎤 "+p.artiest:""}),
+      el("div",{textContent:[p.jaar?"📅 "+p.jaar:"",p.tweedehands?"♻️ 2e hands":""].filter(Boolean).join(" · ")}),
+      el("div",{textContent:p.aangeschaft?"🛒 "+p.aangeschaft.split("-").reverse().join("-"):""}));
     if(p.owner===ik.uid) info.append(
-      el("button",{textContent:"Wijzig",onclick:()=>open(p)}),
-      el("button",{textContent:"Verwijder",onclick:()=>{if(confirm(p.titel+" verwijderen?"))deleteDoc(doc(db,"lps",p.id)).catch(fout)}}));
+      el("button",{textContent:"✏️",ariaLabel:"Wijzig",onclick:()=>open(p)}),
+      el("button",{textContent:"🗑️",ariaLabel:"Verwijder",onclick:()=>{if(confirm(p.titel+" verwijderen?"))deleteDoc(doc(db,"lps",p.id)).catch(fout)}}));
     const beeld=p.hoes?el("img",{className:"hoes",src:p.hoes,alt:"Hoes van "+p.titel}):el("div",{className:"hoes"});
     return el("article",{className:"lp"},beeld,info);
   }));
@@ -179,7 +184,7 @@ form.onsubmit=async e=>{
       hoes:file?await verklein(file):(bewerk?.hoes||"")};
     if(bewerk) await updateDoc(doc(db,"lps",bewerk.id),data);
     else await addDoc(collection(db,"lps"),data);
-    sluit(); $("melding").textContent="Opgeslagen.";
+    sluit(); $("melding").textContent="✅ Opgeslagen.";
   }catch(err){fout(err)}
   knop.disabled=false;
 };
@@ -196,11 +201,11 @@ async function beheer(){
     w.update(doc(db,"users",b),{mag:f(a)});
     return w.commit();
   };
-  $("beheer").replaceChildren(el("h2",{textContent:"Gebruikers"}),
+  $("beheer").replaceChildren(el("h2",{textContent:"👥 Gebruikers"}),
     ...(anderen.length?anderen.map(g=>el("div",{},
       el("h3",{textContent:g.naam+" ("+g.email+")"}),
-      vink("Toegelaten",g.ok,()=>updateDoc(doc(db,"users",g.id),{ok:!g.ok})),
-      ...anderen.filter(x=>x.id!==g.id).map(x=>vink("Kijkt samen met "+x.naam,g.mag.includes(x.id),()=>koppel(g.id,x.id,g.mag.includes(x.id))))
+      vink("✅ Toegelaten",g.ok,()=>updateDoc(doc(db,"users",g.id),{ok:!g.ok})),
+      ...anderen.filter(x=>x.id!==g.id).map(x=>vink("👀 Kijkt samen met "+x.naam,g.mag.includes(x.id),()=>koppel(g.id,x.id,g.mag.includes(x.id))))
     )):[el("p",{textContent:"Nog niemand anders heeft ingelogd."})]));
 }
 </script>
