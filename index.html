@@ -151,7 +151,7 @@ async function vulKeuze(){
   let anderen;
   if(admin) anderen=(await gebruikers()).filter(g=>g.id!==ik.uid);
   else anderen=(await Promise.all((profiel.mag||[]).map(id=>getDoc(doc(db,"users",id))))).filter(s=>s.exists()).map(s=>({id:s.id,...s.data()}));
-  $("kies").replaceChildren(new Option("🏠 Mijn platen",ik.uid),...anderen.map(g=>new Option("👥 Platen van "+g.naam,g.id)));
+  $("kies").replaceChildren(new Option("🏠 Mijn Collectie",ik.uid),...anderen.map(g=>new Option("👥 Collectie van "+g.naam,g.id)));
   $("kies").value=huidig;
 }
 
