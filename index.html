@@ -215,6 +215,31 @@ form.onsubmit=async e=>{
 
 $("beheerBtn").onclick=()=>{$("beheer").hidden=!$("beheer").hidden;if(!$("beheer").hidden)beheer().catch(fout)};
 
+async function exporteer(knop){
+  knop.disabled=true;
+  try{
+    const XLSX=await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
+    const [alle,snap]=await Promise.all([gebruikers(),getDocs(collection(db,"lps"))]);
+    const platen=snap.docs.map(d=>d.data()), boek=XLSX.utils.book_new(), namen=new Set();
+    for(const g of alle){
+      // Tabnaam: max 31 tekens, geen speciale tekens, altijd uniek
+      const basis=(g.naam||g.email).replace(/[\\\/?*\[\]:']/g," ").trim().slice(0,27)||"Gebruiker";
+      let tab=basis,n=2;
+      while(namen.has(tab.toLowerCase())) tab=basis+" "+n++;
+      namen.add(tab.toLowerCase());
+      const rijen=platen.filter(p=>p.owner===g.id)
+        .sort((a,b)=>(a.artiest||a.titel).localeCompare(b.artiest||b.titel,"nl"))
+        .map(p=>[p.artiest,p.titel,p.jaar?Number(p.jaar):"",p.tweedehands?"Ja":"Nee",
+          p.aangeschaft?p.aangeschaft.split("-").reverse().join("-"):"",p.hoes?"Ja":"Nee"]);
+      const blad=XLSX.utils.aoa_to_sheet([["Artiest","Plaat","Jaartal","2e hands","Aangeschaft","Hoesfoto"],...rijen]);
+      blad["!cols"]=[30,40,10,10,14,10].map(wch=>({wch}));
+      XLSX.utils.book_append_sheet(boek,blad,tab);
+    }
+    XLSX.writeFile(boek,"platenkast-"+new Date().toLocaleDateString("sv")+".xlsx");
+  }catch(e){fout(e)}
+  knop.disabled=false;
+}
+
 async function beheer(){
   const alle=await gebruikers(), anderen=alle.filter(g=>g.email!==BEHEERDER);
   const vink=(tekst,aan,actie)=>el("label",{className:"check"},
@@ -226,6 +251,7 @@ async function beheer(){
     return w.commit();
   };
   $("beheer").replaceChildren(el("h2",{textContent:"👥 Gebruikers"}),
+    el("button",{textContent:"📊 Download Excel",className:"primary",onclick:e=>exporteer(e.currentTarget)}),
     ...(anderen.length?anderen.map(g=>el("div",{},
       el("h3",{textContent:g.naam+" ("+g.email+")"}),
       vink("✅ Toegelaten",g.ok,()=>updateDoc(doc(db,"users",g.id),{ok:!g.ok})),
