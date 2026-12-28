@@ -39,6 +39,15 @@ div.hoes{background:radial-gradient(circle,#fff 0 3%,var(--l) 4% 17%,#161616 18%
 .knop input{position:absolute;inset:0;width:100%;opacity:0}
 .knop:focus-within{outline:3px solid var(--l)}
 #voorbeeld{width:140px;aspect-ratio:1;object-fit:cover;border-radius:12px;margin-top:8px}
+.breed{grid-column:1/-1;display:grid;gap:8px;min-width:0}
+.track{display:grid;grid-template-columns:1fr 76px 44px;gap:6px;padding-bottom:8px;border-bottom:1px solid #a45bd655}
+.track input{width:100%;min-width:0}
+.track .ta{grid-column:1/-1;order:4;display:none}
+.verzamel .track .ta{display:block}
+.lp .hoes{cursor:pointer}
+dialog{width:min(560px,94vw);max-height:85dvh;overflow:auto;background:var(--card);color:var(--ink);border:3px solid var(--acc);border-radius:18px;overflow-wrap:anywhere}
+dialog::backdrop{background:#000a}
+dialog li{margin-bottom:8px}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -56,10 +65,12 @@ div.hoes{background:radial-gradient(circle,#fff 0 3%,var(--l) 4% 17%,#161616 18%
   <div id="app" hidden>
     <div id="bar">
       <select id="kies" aria-label="Verzameling"></select>
-      <input id="zoek" type="search" placeholder="🔍 Zoek artiest of plaat" aria-label="Zoeken">
+      <select id="filter" aria-label="Soort"><option value="">💽 Alles</option><option value="album">Albums</option><option value="single">Singles</option></select>
+      <input id="zoek" type="search" placeholder="🔍 Zoek artiest, plaat of nummer" aria-label="Zoeken">
       <button id="nieuw" class="primary">➕ Plaat</button>
     </div>
     <form id="form" hidden>
+      <label>💽 Soort<select name="soort"><option value="album">Album</option><option value="single">Single</option></select></label>
       <label>🎤 Artiest (optioneel)<input name="artiest"></label>
       <label>💿 Naam van de plaat<input name="titel" required></label>
       <label>📅 Jaartal<input name="jaar" type="number" inputmode="numeric" min="1900" max="2100"></label>
@@ -72,12 +83,19 @@ div.hoes{background:radial-gradient(circle,#fff 0 3%,var(--l) 4% 17%,#161616 18%
         <img id="voorbeeld" alt="Voorbeeld van de hoes" hidden>
       </div>
       <label class="check"><input name="tweedehands" type="checkbox"> ♻️ Tweedehands</label>
+      <div id="albumdeel" class="breed">
+        <label class="check"><input name="verzamel" type="checkbox"> 🌈 Verzamelalbum (artiest per nummer)</label>
+        <b>🎵 Nummers (optioneel)</b>
+        <div id="tracks" class="breed"></div>
+        <button type="button" id="plustrack">➕ Nummer</button>
+      </div>
       <button class="primary">💾 Opslaan</button>
       <button type="button" id="annuleer">✖️ Annuleren</button>
     </form>
     <p id="aantal"></p>
     <div id="kast"></div>
   </div>
+  <dialog id="detail"></dialog>
 </main>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
@@ -148,23 +166,58 @@ function toon(){
   },fout);
 }
 $("kies").onchange=toon;
-$("zoek").oninput=teken;
+$("zoek").oninput=$("filter").onchange=teken;
 
 function teken(){
   const q=$("zoek").value.toLowerCase();
-  const zicht=lijst.filter(p=>(p.artiest+" "+p.titel).toLowerCase().includes(q));
+  const zicht=lijst.filter(p=>(!$("filter").value||soortVan(p)===$("filter").value)&&
+    [p.artiest,p.titel,...(p.tracks||[]).flatMap(t=>[t.titel,t.artiest])].join(" ").toLowerCase().includes(q));
   $("aantal").textContent=zicht.length?"💿 "+zicht.length+(zicht.length===1?" plaat":" platen"):"🙈 Geen platen gevonden.";
   $("kast").replaceChildren(...zicht.map(p=>{
     const info=el("div",{className:"info"},
-      el("b",{textContent:p.titel}), el("div",{textContent:p.artiest?"🎤 "+p.artiest:""}),
+      el("b",{textContent:p.titel}), el("div",{textContent:soortVan(p)==="single"?"🔸 Single":"💽 Album"}),el("div",{textContent:p.artiest?"🎤 "+p.artiest:""}),
       el("div",{textContent:[p.jaar?"📅 "+p.jaar:"",p.tweedehands?"♻️ 2e hands":""].filter(Boolean).join(" · ")}),
       el("div",{textContent:p.aangeschaft?"🛒 "+p.aangeschaft.split("-").reverse().join("-"):""}));
+    if(soortVan(p)==="album") info.append(el("button",{textContent:"🎵 Nummers ("+(p.tracks?.length||0)+")",onclick:()=>toonDetail(p)}));
     if(p.owner===ik.uid) info.append(
       el("button",{textContent:"✏️",ariaLabel:"Wijzig",onclick:()=>open(p)}),
       el("button",{textContent:"🗑️",ariaLabel:"Verwijder",onclick:()=>{if(confirm(p.titel+" verwijderen?"))deleteDoc(doc(db,"lps",p.id)).catch(fout)}}));
     const beeld=p.hoes?el("img",{className:"hoes",src:p.hoes,alt:"Hoes van "+p.titel}):el("div",{className:"hoes"});
+    if(soortVan(p)==="album") beeld.onclick=()=>toonDetail(p);
     return el("article",{className:"lp"},beeld,info);
   }));
+}
+
+const soortVan=p=>p.soort||"album";
+function trackRij(t={}){
+  const veld=(klas,tekst,waarde)=>el("input",{className:klas,placeholder:tekst,ariaLabel:tekst,value:waarde||""});
+  const rij=el("div",{className:"track"},veld("tn","Naam nummer",t.titel),veld("tt","3:45",t.tijd),
+    el("button",{type:"button",textContent:"✖️",ariaLabel:"Nummer verwijderen",onclick:()=>rij.remove()}),
+    veld("ta","Artiest van dit nummer",t.artiest));
+  rij.onkeydown=e=>{if(e.key==="Enter"&&e.target.tagName==="INPUT"){e.preventDefault();$("plustrack").click()}};
+  return rij;
+}
+$("plustrack").onclick=()=>{const r=trackRij();$("tracks").append(r);r.querySelector("input").focus()};
+function soortKeuze(){
+  $("albumdeel").hidden=form.elements.soort.value!=="album";
+  $("albumdeel").classList.toggle("verzamel",form.elements.verzamel.checked);
+}
+form.elements.soort.onchange=form.elements.verzamel.onchange=soortKeuze;
+function leesTracks(){
+  const v=form.elements;
+  if(v.soort.value!=="album") return [];
+  return [...$("tracks").children].map(r=>{
+    const w=k=>r.querySelector(k).value.trim();
+    return {titel:w(".tn"),tijd:w(".tt"),artiest:v.verzamel.checked?w(".ta"):v.artiest.value.trim()};
+  }).filter(t=>t.titel);
+}
+function toonDetail(p){
+  const lijstje=(p.tracks||[]).map(t=>el("li",{},el("b",{textContent:t.titel}),
+    el("div",{textContent:[t.artiest,t.tijd?"⏱️ "+t.tijd:""].filter(Boolean).join(" · ")})));
+  $("detail").replaceChildren(el("h2",{textContent:p.titel}),el("p",{textContent:p.artiest}),
+    lijstje.length?el("ol",{},...lijstje):el("p",{textContent:"Nog geen nummers ingevuld."}),
+    el("button",{textContent:"✖️ Sluiten",className:"primary",onclick:()=>$("detail").close()}));
+  $("detail").showModal();
 }
 
 function voorbeeld(src){
@@ -182,6 +235,10 @@ for(const [naam,ander] of [["camera","hoes"],["hoes","camera"]]){
 
 function open(p){
   form.reset(); bewerk=p; form.hidden=false; voorbeeld(p?.hoes);
+  form.elements.soort.value=p?soortVan(p):"album";
+  form.elements.verzamel.checked=!!p?.verzamel;
+  $("tracks").replaceChildren(...(p?.tracks?.length?p.tracks:[{}]).map(trackRij));
+  soortKeuze();
   if(p) for(const k of ["artiest","titel","jaar","aangeschaft"]) form.elements[k].value=p[k]||"";
   if(p) form.tweedehands.checked=p.tweedehands;
   form.scrollIntoView();
@@ -205,6 +262,7 @@ form.onsubmit=async e=>{
     const v=form.elements, file=v.camera.files[0]||v.hoes.files[0];
     const data={owner:ik.uid,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
       aangeschaft:v.aangeschaft.value,tweedehands:v.tweedehands.checked,
+      soort:v.soort.value,verzamel:v.soort.value==="album"&&v.verzamel.checked,tracks:leesTracks(),
       hoes:file?await verklein(file):(bewerk?.hoes||"")};
     if(bewerk) await updateDoc(doc(db,"lps",bewerk.id),data);
     else await addDoc(collection(db,"lps"),data);
@@ -220,21 +278,24 @@ async function exporteer(knop){
   try{
     const XLSX=await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
     const [alle,snap]=await Promise.all([gebruikers(),getDocs(collection(db,"lps"))]);
-    const platen=snap.docs.map(d=>d.data()), boek=XLSX.utils.book_new(), namen=new Set();
+    const platen=snap.docs.map(d=>d.data()), boek=XLSX.utils.book_new(), namen=new Set(["nummers"]), nummers=[["Eigenaar","Albumartiest","Album","Nr","Nummer","Artiest","Tijd"]];
     for(const g of alle){
       // Tabnaam: max 31 tekens, geen speciale tekens, altijd uniek
       const basis=(g.naam||g.email).replace(/[\\\/?*\[\]:']/g," ").trim().slice(0,27)||"Gebruiker";
       let tab=basis,n=2;
       while(namen.has(tab.toLowerCase())) tab=basis+" "+n++;
       namen.add(tab.toLowerCase());
+      for(const p of platen.filter(p=>p.owner===g.id))
+        (p.tracks||[]).forEach((t,i)=>nummers.push([g.naam,p.artiest,p.titel,i+1,t.titel,t.artiest,t.tijd]));
       const rijen=platen.filter(p=>p.owner===g.id)
         .sort((a,b)=>(a.artiest||a.titel).localeCompare(b.artiest||b.titel,"nl"))
-        .map(p=>[p.artiest,p.titel,p.jaar?Number(p.jaar):"",p.tweedehands?"Ja":"Nee",
+        .map(p=>[soortVan(p)==="single"?"Single":"Album",p.artiest,p.titel,p.jaar?Number(p.jaar):"",p.tweedehands?"Ja":"Nee",
           p.aangeschaft?p.aangeschaft.split("-").reverse().join("-"):"",p.hoes?"Ja":"Nee"]);
-      const blad=XLSX.utils.aoa_to_sheet([["Artiest","Plaat","Jaartal","2e hands","Aangeschaft","Hoesfoto"],...rijen]);
-      blad["!cols"]=[30,40,10,10,14,10].map(wch=>({wch}));
+      const blad=XLSX.utils.aoa_to_sheet([["Soort","Artiest","Plaat","Jaartal","2e hands","Aangeschaft","Hoesfoto"],...rijen]);
+      blad["!cols"]=[10,30,40,10,10,14,10].map(wch=>({wch}));
       XLSX.utils.book_append_sheet(boek,blad,tab);
     }
+    XLSX.utils.book_append_sheet(boek,XLSX.utils.aoa_to_sheet(nummers),"Nummers");
     XLSX.writeFile(boek,"platenkast-"+new Date().toLocaleDateString("sv")+".xlsx");
   }catch(e){fout(e)}
   knop.disabled=false;
