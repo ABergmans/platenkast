@@ -131,12 +131,12 @@ onAuthStateChanged(auth,async u=>{
     const ref=doc(db,"users",u.uid);
     let s=await getDoc(ref);
     if(!s.exists()){
-      await setDoc(ref,{naam:u.displayName||u.email,email:u.email,ok:admin,mag:[]});
+      await setDoc(ref,{naam:u.displayName||u.email,email:u.email,mag:[]});
       s=await getDoc(ref);
     }
     profiel=s.data();
     $("in").hidden=true; $("uit").hidden=false; $("wie").textContent=profiel.naam;
-    if(!admin&&!profiel.ok){$("melding").textContent="⏳ Je account wacht op goedkeuring van de beheerder.";return}
+    if(!admin&&profiel.geblokkeerd){$("melding").textContent="🚫 Je account is geblokkeerd door de beheerder.";return}
     $("app").hidden=false; $("beheerBtn").hidden=!admin;
     await vulKeuze(); toon();
   }catch(e){fout(e)}
@@ -301,6 +301,27 @@ async function exporteer(knop){
   knop.disabled=false;
 }
 
+async function verwijder(g,alle,knop){
+  if(!confirm(g.naam+" en al zijn/haar platen definitief verwijderen?"))return;
+  knop.disabled=true;
+  try{
+    // Eerst blokkeren, zodat er tijdens het wissen niets bijkomt
+    await updateDoc(doc(db,"users",g.id),{geblokkeerd:true});
+    const platen=(await getDocs(query(collection(db,"lps"),where("owner","==",g.id)))).docs;
+    for(let i=0;i<platen.length;i+=400){
+      const w=writeBatch(db);
+      platen.slice(i,i+400).forEach(d=>w.delete(d.ref));
+      await w.commit();
+    }
+    const w=writeBatch(db);
+    alle.filter(x=>x.id!==g.id&&x.mag?.includes(g.id)).forEach(x=>w.update(doc(db,"users",x.id),{mag:arrayRemove(g.id)}));
+    w.delete(doc(db,"users",g.id));
+    await w.commit();
+    $("kies").value=ik.uid; await vulKeuze(); toon(); await beheer();
+    $("melding").textContent="✅ Gebruiker verwijderd.";
+  }catch(e){fout(e);knop.disabled=false}
+}
+
 async function beheer(){
   const alle=await gebruikers(), anderen=alle.filter(g=>g.email!==BEHEERDER);
   const vink=(tekst,aan,actie)=>el("label",{className:"check"},
@@ -315,8 +336,9 @@ async function beheer(){
     el("button",{textContent:"📊 Download Excel",className:"primary",onclick:e=>exporteer(e.currentTarget)}),
     ...(anderen.length?anderen.map(g=>el("div",{},
       el("h3",{textContent:g.naam+" ("+g.email+")"}),
-      vink("✅ Toegelaten",g.ok,()=>updateDoc(doc(db,"users",g.id),{ok:!g.ok})),
-      ...anderen.filter(x=>x.id!==g.id).map(x=>vink("👀 Kijkt samen met "+x.naam,g.mag.includes(x.id),()=>koppel(g.id,x.id,g.mag.includes(x.id))))
+      vink("🚫 Geblokkeerd",!!g.geblokkeerd,()=>updateDoc(doc(db,"users",g.id),{geblokkeerd:!g.geblokkeerd})),
+      ...anderen.filter(x=>x.id!==g.id).map(x=>vink("👀 Kijkt samen met "+x.naam,g.mag.includes(x.id),()=>koppel(g.id,x.id,g.mag.includes(x.id)))),
+      el("button",{textContent:"🗑️ Verwijder gebruiker",onclick:e=>verwijder(g,alle,e.currentTarget)})
     )):[el("p",{textContent:"Nog niemand anders heeft ingelogd."})]));
 }
 </script>
