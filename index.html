@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Mijn platenkast</title>
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-title" content="Platenkast">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,800&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:light;--bg:#fff4e6;--card:#fff;--ink:#2b1640;--acc:#c0206a;--l:#ffd23f}
@@ -45,6 +48,7 @@ div.hoes{background:radial-gradient(circle,#fff 0 3%,var(--l) 4% 17%,#161616 18%
 .track .ta{grid-column:1/-1;order:4;display:none}
 .verzamel .track .ta{display:block}
 .lp .hoes{cursor:pointer}
+#lezer{width:100%;max-height:45dvh;background:#000;border-radius:12px;object-fit:cover}
 .keus{display:flex;gap:10px;align-items:center;width:100%;margin-bottom:8px;text-align:left}
 .keus img{width:60px;height:60px;object-fit:cover}
 dialog{width:min(560px,94vw);max-height:85dvh;overflow:auto;background:var(--card);color:var(--ink);border:3px solid var(--acc);border-radius:18px;overflow-wrap:anywhere}
@@ -123,8 +127,9 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
   <dialog id="keuze"></dialog>
   <dialog id="scan">
     <h2>📷 Richt op de barcode</h2>
-    <div id="lezer"></div>
+    <video id="lezer" autoplay muted playsinline></video>
     <p id="scanStatus" role="status"></p>
+    <label class="knop">📸 Of maak een foto van de streepjes<input id="codeFoto" type="file" accept="image/*" capture="environment"></label>
     <label>Of typ de barcode of het catalogusnummer<input id="code" autocomplete="off" autocapitalize="characters"></label>
     <p><button type="button" id="codeZoek" class="primary">🔍 Zoek</button> <button type="button" id="scanStop">✖️ Sluiten</button></p>
   </dialog>
@@ -271,30 +276,51 @@ for(const [naam,ander] of [["camera","hoes"],["hoes","camera"]]){
 }
 
 // ---- Barcodescanner + MusicBrainz ----
-let scanner=null, scanHoes="", scanRonde=0;
+let stroom=null, cameraRonde=0, scanHoes="", scanRonde=0;
 const wacht=ms=>new Promise(r=>setTimeout(r,ms));
+let lezerKlaar;
 function laadScanner(){
-  if(window.Html5Qrcode) return Promise.resolve();
-  return new Promise((ok,nee)=>document.head.append(el("script",{src:"https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js",onload:ok,onerror:()=>nee(new Error("scanner niet geladen"))})));
+  lezerKlaar||=new Promise((ok,nee)=>document.head.append(el("script",{
+    src:"https://cdn.jsdelivr.net/npm/barcode-detector@3.2.4/dist/iife/ponyfill.js",
+    onload:()=>ok(new BarcodeDetectionAPI.BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e"]})),
+    onerror:()=>{lezerKlaar=null;nee(new Error("scanner niet geladen"))}})));
+  return lezerKlaar;
 }
-async function stopCamera(){
-  const s=scanner; scanner=null;
-  if(s) try{await s.stop();s.clear()}catch(e){console.warn(e)}
+function stopCamera(){
+  cameraRonde++;
+  stroom?.getTracks().forEach(t=>t.stop());
+  stroom=null; $("lezer").srcObject=null;
 }
 $("scanBtn").onclick=async()=>{
-  $("scanStatus").textContent="Camera starten…"; $("scan").showModal();
+  stopCamera();
+  const ronde=cameraRonde, status=t=>$("scanStatus").textContent=t;
+  status("Camera starten…"); $("scan").showModal();
   try{
-    await laadScanner();
-    if(!$("scan").open) return;
-    const F=Html5QrcodeSupportedFormats;
-    const s=new Html5Qrcode("lezer",{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E],verbose:false});
-    let klaar=false;
-    await s.start({facingMode:"environment"},{fps:10,qrbox:(b,h)=>({width:Math.floor(b*.85),height:Math.floor(h*.45)})},
-      code=>{if(!klaar){klaar=true;gevonden(code)}},()=>{});
-    scanner=s;
-    if(!$("scan").open) await stopCamera();
-    else $("scanStatus").textContent="Houd de barcode in het kader.";
-  }catch(e){console.warn(e);$("scanStatus").textContent=String(e).includes("NotReadableError")?"⚠️ De camera is bezet. Sluit andere apps of tabbladen die hem gebruiken, of typ het nummer.":"⚠️ Camera niet beschikbaar. Typ het nummer hieronder."}
+    const s=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}}});
+    if(ronde!==cameraRonde){s.getTracks().forEach(t=>t.stop());return}
+    stroom=s; $("lezer").srcObject=s; await $("lezer").play();
+    status("Scanner laden…");
+    const lezer=await laadScanner();
+    status("Houd de streepjes recht in beeld, op 15 à 25 cm.");
+    while(ronde===cameraRonde){
+      const [gelezen]=await lezer.detect($("lezer"));
+      if(gelezen&&ronde===cameraRonde){navigator.vibrate?.(100);gevonden(gelezen.rawValue);return}
+      await wacht(150);
+    }
+  }catch(e){
+    console.warn(e);
+    if(ronde===cameraRonde) status(e.name==="NotReadableError"?"⚠️ De camera is bezet. Sluit andere apps die hem gebruiken.":"⚠️ Scannen lukt niet ("+e.message+"). Typ het nummer hieronder.");
+  }
+};
+$("codeFoto").onchange=async e=>{
+  const file=e.target.files[0]; e.target.value="";
+  if(!file)return;
+  $("scanStatus").textContent="🔎 Foto lezen…";
+  try{
+    const [gelezen]=await (await laadScanner()).detect(file);
+    if(gelezen) gevonden(gelezen.rawValue);
+    else $("scanStatus").textContent="🙈 Geen streepjes herkend. Probeer een scherpere foto zonder spiegeling.";
+  }catch(err){console.warn(err);$("scanStatus").textContent="⚠️ Foto lezen mislukt ("+err.message+")."}
 };
 $("scan").onclose=stopCamera;
 $("scanStop").onclick=()=>$("scan").close();
@@ -405,7 +431,7 @@ async function gevonden(ruw){
   const barcode=/^[\d\s-]+$/.test(tekst)&&[8,12,13].includes(cijfers.length);
   const code=barcode?cijfers:tekst;
   if(code.length<3){$("scanStatus").textContent="Dat nummer is te kort.";return}
-  $("scan").close();
+  $("scan").close(); stopCamera();
   $("code").value=code;
   const ronde=++scanRonde, info=t=>$("scanInfo").textContent=t;
   const verlopen=()=>ronde!==scanRonde||form.hidden;
