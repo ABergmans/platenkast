@@ -45,6 +45,8 @@ div.hoes{background:radial-gradient(circle,#fff 0 3%,var(--l) 4% 17%,#161616 18%
 .track .ta{grid-column:1/-1;order:4;display:none}
 .verzamel .track .ta{display:block}
 .lp .hoes{cursor:pointer}
+.keus{display:flex;gap:10px;align-items:center;width:100%;margin-bottom:8px;text-align:left}
+.keus img{width:60px;height:60px;object-fit:cover}
 dialog{width:min(560px,94vw);max-height:85dvh;overflow:auto;background:var(--card);color:var(--ink);border:3px solid var(--acc);border-radius:18px;overflow-wrap:anywhere}
 dialog::backdrop{background:#000a}
 dialog li{margin-bottom:8px}
@@ -84,7 +86,12 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
     <form id="form" hidden>
       <div class="breed">
         <button type="button" id="scanBtn" class="primary">📷 Scan barcode</button>
+        <button type="button" id="titelZoek">🔎 Zoek op artiest en titel</button>
         <p id="scanInfo" role="status"></p>
+        <details id="dgBlok" hidden><summary>🔑 Discogs-sleutel (voor alle gebruikers)</summary>
+          <p>Maak op discogs.com bij Settings → Developers een "personal access token" en plak die hier. Alle ingelogde gebruikers kunnen er dan mee zoeken.</p>
+          <input id="dgToken" type="password" autocomplete="off" aria-label="Discogs-sleutel">
+        </details>
       </div>
       <label>💽 Soort<select name="soort"><option value="album">Album</option><option value="single">Single</option></select></label>
       <label>🎤 Artiest (optioneel)<input name="artiest"></label>
@@ -113,11 +120,12 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
     <div id="kast"></div>
   </div>
   <dialog id="detail"></dialog>
+  <dialog id="keuze"></dialog>
   <dialog id="scan">
     <h2>📷 Richt op de barcode</h2>
     <div id="lezer"></div>
     <p id="scanStatus" role="status"></p>
-    <label>Of typ het nummer<input id="code" inputmode="numeric" autocomplete="off"></label>
+    <label>Of typ de barcode of het catalogusnummer<input id="code" autocomplete="off" autocapitalize="characters"></label>
     <p><button type="button" id="codeZoek" class="primary">🔍 Zoek</button> <button type="button" id="scanStop">✖️ Sluiten</button></p>
   </dialog>
 </main>
@@ -164,7 +172,8 @@ onAuthStateChanged(auth,async u=>{
     updateDoc(ref,{laatst:serverTimestamp()}).catch(e=>console.warn("Inlogtijd niet opgeslagen",e));
     $("in").hidden=true; $("uit").hidden=false; $("wie").textContent=profiel.naam;
     if(!admin&&profiel.geblokkeerd){$("melding").textContent="🚫 Je account is geblokkeerd door de beheerder.";return}
-    $("app").hidden=false; $("beheerBtn").hidden=!admin;
+    $("app").hidden=false; $("beheerBtn").hidden=!admin; $("dgBlok").hidden=!admin;
+    laadSleutel();
     await vulKeuze(); toon();
   }catch(e){fout(e)}
 });
@@ -273,7 +282,7 @@ async function stopCamera(){
   if(s) try{await s.stop();s.clear()}catch(e){console.warn(e)}
 }
 $("scanBtn").onclick=async()=>{
-  $("code").value=""; $("scanStatus").textContent="Camera starten…"; $("scan").showModal();
+  $("scanStatus").textContent="Camera starten…"; $("scan").showModal();
   try{
     await laadScanner();
     if(!$("scan").open) return;
@@ -285,50 +294,139 @@ $("scanBtn").onclick=async()=>{
     scanner=s;
     if(!$("scan").open) await stopCamera();
     else $("scanStatus").textContent="Houd de barcode in het kader.";
-  }catch(e){console.warn(e);$("scanStatus").textContent="⚠️ Camera niet beschikbaar. Typ het nummer hieronder."}
+  }catch(e){console.warn(e);$("scanStatus").textContent=String(e).includes("NotReadableError")?"⚠️ De camera is bezet. Sluit andere apps of tabbladen die hem gebruiken, of typ het nummer.":"⚠️ Camera niet beschikbaar. Typ het nummer hieronder."}
 };
 $("scan").onclose=stopCamera;
 $("scanStop").onclick=()=>$("scan").close();
 $("codeZoek").onclick=()=>gevonden($("code").value);
 $("code").onkeydown=e=>{if(e.key==="Enter")gevonden($("code").value)};
 
+let volgende=0;
 async function mb(pad){
-  const r=await fetch("https://musicbrainz.org/ws/2/"+pad+"&fmt=json");
-  if(!r.ok) throw new Error("MusicBrainz "+r.status);
-  return r.json();
+  for(let poging=1;;poging++){
+    // Minstens 1,1 s tussen twee verzoeken
+    const nu=Date.now(), rust=Math.max(0,volgende-nu);
+    volgende=nu+rust+1100;
+    await wacht(rust);
+    const r=await fetch("https://musicbrainz.org/ws/2/"+pad+"&fmt=json").catch(()=>null);
+    if(r?.ok) return r.json();
+    if(poging===4||(r&&r.status!==503&&r.status!==429)) throw new Error("MusicBrainz "+(r?.status||"niet bereikbaar"));
+    $("scanInfo").textContent="⏳ MusicBrainz is druk, poging "+(poging+1)+" van 4…";
+    await wacht(poging*2000);
+  }
 }
 const artiestVan=c=>(c||[]).map(a=>a.name+(a.joinphrase||"")).join("");
 const duur=ms=>{if(!ms)return"";const t=Math.round(ms/1000);return Math.floor(t/60)+":"+String(t%60).padStart(2,"0")};
 
+// De Discogs-sleutel staat in Firestore, niet in dit bestand
+let dgSleutel="";
+async function laadSleutel(){
+  try{
+    const ref=doc(db,"config","discogs");
+    dgSleutel=(await getDoc(ref)).data()?.token||"";
+    if(admin&&!dgSleutel){ // eerder op dit apparaat ingevuld: overnemen
+      let oud="";
+      try{oud=localStorage.getItem("dgToken")||""}catch(e){console.warn(e)}
+      if(oud){await setDoc(ref,{token:oud});dgSleutel=oud}
+    }
+    $("dgToken").value=admin?dgSleutel:"";
+  }catch(e){console.warn("Discogs-sleutel niet geladen",e)}
+}
+$("dgToken").onchange=async()=>{
+  try{
+    const token=$("dgToken").value.trim();
+    await setDoc(doc(db,"config","discogs"),{token});
+    dgSleutel=token; $("scanInfo").textContent="✅ Discogs-sleutel opgeslagen voor alle gebruikers.";
+  }catch(e){fout(e)}
+};
+
+async function dg(pad,params={}){
+  const r=await fetch("https://api.discogs.com/"+pad+"?"+new URLSearchParams({...params,token:dgSleutel}));
+  if(!r.ok) throw new Error(r.status===401?"Discogs-sleutel klopt niet":"Discogs "+r.status);
+  return r.json();
+}
+function vul({single,artiest,titel,jaar,tracks}){
+  const v=form.elements, verzamel=/^various/i.test(artiest);
+  v.soort.value=single?"single":"album";
+  v.artiest.value=verzamel?"Diverse artiesten":artiest;
+  v.titel.value=single&&tracks[0]?tracks[0].titel:titel;
+  v.bkant.value=single?(tracks[1]?.titel||""):"";
+  v.jaar.value=jaar||"";
+  v.verzamel.checked=verzamel;
+  $("tracks").replaceChildren(...(tracks.length?tracks:[{}]).map(trackRij));
+  soortKeuze();
+  $("scanInfo").textContent="✅ Gevonden. Controleer de gegevens en tik op Opslaan.";
+}
+const schoon=a=>(a||[]).map((x,i)=>x.name.replace(/ \(\d+\)$/,"")+(i<a.length-1?" "+(x.join||"&")+" ":"")).join("");
+
+async function dgKies(keus,verlopen){
+  $("scanInfo").textContent="⏳ Gegevens ophalen…";
+  try{
+    const r=await dg("releases/"+keus.id);
+    if(verlopen())return;
+    const tracks=(r.tracklist||[]).filter(t=>t.type_==="track").map(t=>({titel:t.title,tijd:t.duration,artiest:schoon(t.artists||r.artists)}));
+    const soorten=(r.formats||[]).flatMap(f=>f.descriptions||[]);
+    vul({single:soorten.includes("Single")||(soorten.includes('7"')&&tracks.length<=2),artiest:schoon(r.artists),titel:r.title,jaar:r.year||"",tracks});
+    const url=keus.cover_image;
+    if(!url||url.includes("spacer.gif")||form.elements.camera.files[0]||form.elements.hoes.files[0])return;
+    let beeld=url; // lukt verkleinen niet, dan de link bewaren
+    try{const h=await fetch(url);if(h.ok)beeld=await verklein(await h.blob())}catch(e){console.warn(e)}
+    if(!verlopen()){scanHoes=beeld;voorbeeld(beeld)}
+  }catch(e){console.warn(e);if(!verlopen())$("scanInfo").textContent="⚠️ "+e.message}
+}
+async function dgZoek(params,verlopen){
+  const {results=[]}=await dg("database/search",{type:"release",per_page:25,...params});
+  if(verlopen())return true;
+  if(!results.length)return false;
+  const nl=r=>(r.country==="Netherlands"?2:0)+(r.format?.includes("Vinyl")?1:0);
+  const lijst=results.sort((x,y)=>nl(y)-nl(x)).slice(0,10);
+  $("keuze").replaceChildren(el("h2",{textContent:"Welke is het?"}),
+    ...lijst.map(r=>el("button",{type:"button",className:"keus",onclick:()=>{$("keuze").close();dgKies(r,verlopen)}},
+      el("img",{src:r.thumb||"",alt:""}),
+      el("span",{textContent:[r.title,r.year,r.country,r.catno,r.format?.join(", ")].filter(Boolean).join(" · ")}))),
+    el("button",{type:"button",textContent:"✖️ Geen van deze",onclick:()=>$("keuze").close()}));
+  $("scanInfo").textContent="";
+  $("keuze").showModal();
+  return true;
+}
+$("titelZoek").onclick=async()=>{
+  const v=form.elements, q=(v.artiest.value+" "+v.titel.value).trim();
+  const info=t=>$("scanInfo").textContent=t;
+  if(!q) return info("Vul eerst een artiest of titel in.");
+  if(!dgSleutel) return info("🔑 Hiervoor is een Discogs-sleutel nodig (de beheerder stelt die in).");
+  const ronde=++scanRonde, verlopen=()=>ronde!==scanRonde||form.hidden;
+  info("🔎 Zoeken…");
+  try{if(!await dgZoek({q},verlopen))info("🙈 Niets gevonden.")}
+  catch(e){console.warn(e);info("⚠️ "+e.message)}
+};
+
 async function gevonden(ruw){
-  const code=ruw.replace(/\D/g,"");
-  if(code.length<8){$("scanStatus").textContent="Dat nummer is te kort.";return}
+  const tekst=ruw.trim(), cijfers=tekst.replace(/\D/g,"");
+  const barcode=/^[\d\s-]+$/.test(tekst)&&[8,12,13].includes(cijfers.length);
+  const code=barcode?cijfers:tekst;
+  if(code.length<3){$("scanStatus").textContent="Dat nummer is te kort.";return}
   $("scan").close();
+  $("code").value=code;
   const ronde=++scanRonde, info=t=>$("scanInfo").textContent=t;
   const verlopen=()=>ronde!==scanRonde||form.hidden;
   info("🔎 Zoeken naar "+code+"…");
   try{
+    if(dgSleutel){
+      try{if(await dgZoek(barcode?{barcode:code}:{catno:code},verlopen))return}
+      catch(e){console.warn(e);if(!barcode)throw e}
+    }
+    if(!barcode){info(dgSleutel?"🙈 Niet gevonden. Probeer zoeken op artiest en titel.":"🔑 Voor catalogusnummers is een Discogs-sleutel nodig.");return}
     // iPhone leest een UPC soms met een 0 ervoor: beide varianten zoeken
     const varianten=code.length===13&&code[0]==="0"?[code,code.slice(1)]:code.length===12?[code,"0"+code]:[code];
     const {releases=[]}=await mb("release?query=barcode:("+varianten.join(" OR ")+")&limit=10");
     if(verlopen())return;
     if(!releases.length){info("🙈 "+code+" staat niet in MusicBrainz. Vul de plaat zelf in.");return}
     const beste=releases.find(r=>r.media?.some(m=>/vinyl/i.test(m.format||"")))||releases[0];
-    await wacht(1100); // max. 1 verzoek per seconde
     const r=await mb("release/"+beste.id+"?inc=recordings+artist-credits+release-groups");
     if(verlopen())return;
-    const v=form.elements, artiest=artiestVan(r["artist-credit"]), verzamel=artiest==="Various Artists";
     const tracks=(r.media||[]).flatMap(m=>m.tracks||[]).map(t=>({titel:t.title,tijd:duur(t.length),artiest:artiestVan(t["artist-credit"])}));
-    const single=r["release-group"]?.["primary-type"]==="Single";
-    v.soort.value=single?"single":"album";
-    v.artiest.value=verzamel?"Diverse artiesten":artiest;
-    v.titel.value=single&&tracks[0]?tracks[0].titel:r.title;
-    v.bkant.value=single?(tracks[1]?.titel||""):"";
-    v.jaar.value=(r.date||"").slice(0,4);
-    v.verzamel.checked=verzamel;
-    $("tracks").replaceChildren(...(tracks.length?tracks:[{}]).map(trackRij));
-    soortKeuze();
-    info("✅ Gevonden. Controleer de gegevens en tik op Opslaan.");
+    vul({single:r["release-group"]?.["primary-type"]==="Single",artiest:artiestVan(r["artist-credit"]),titel:r.title,jaar:(r.date||"").slice(0,4),tracks});
+    const v=form.elements;
     try{
       const h=await fetch("https://coverartarchive.org/release/"+r.id+"/front-500");
       if(!h.ok) return;
@@ -336,12 +434,12 @@ async function gevonden(ruw){
       if(verlopen()||v.camera.files[0]||v.hoes.files[0])return;
       scanHoes=beeld; voorbeeld(beeld);
     }catch(e){console.warn("Geen hoes",e)}
-  }catch(e){console.warn(e);if(!verlopen())info("⚠️ Zoeken mislukt. Probeer het zo nog eens.")}
+  }catch(e){console.warn(e);if(!verlopen())info("⚠️ Zoeken mislukt ("+e.message+"). Tik op Scan barcode en daarna op Zoek om "+code+" opnieuw te proberen.")}
 }
 
 function open(p){
   form.reset(); bewerk=p; form.hidden=false; voorbeeld(p?.hoes);
-  scanHoes=""; scanRonde++; $("scanInfo").textContent="";
+  scanHoes=""; scanRonde++; $("code").value=""; $("scanInfo").textContent="";
   form.elements.soort.value=p?soortVan(p):"album";
   form.elements.verzamel.checked=!!p?.verzamel;
   $("tracks").replaceChildren(...(p?.tracks?.length?p.tracks:[{}]).map(trackRij));
