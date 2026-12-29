@@ -67,6 +67,11 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
 #dubbel{margin:0;padding:12px;border-radius:12px;background:var(--l);color:#2b1640;font-weight:800;white-space:pre-line}
 #aantal{font-weight:800}
 #backup,#terug{display:block;margin:20px auto 0}
+#tabs{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#tabs [aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+#gezocht{padding:12px;border-radius:12px;background:#0d7a72;color:#fff;font-weight:800;white-space:pre-line}
+#gezocht button{display:block;margin-top:8px}
+#net{width:100%;order:4;font-size:.9rem}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -76,6 +81,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
 <header>
   <h1>🎶 Platenkast</h1>
   <span id="wie"></span>
+  <span id="net" role="status" hidden>📴 Geen bereik: je ziet de bewaarde kast. Wijzigingen worden later verstuurd.</span>
   <button id="beheerBtn" hidden>⚙️ Beheer</button>
   <button id="uit" hidden>👋 Uitloggen</button>
   <button id="in" class="primary">🔑 Inloggen met Google</button>
@@ -85,6 +91,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
   <section id="beheer" class="box" hidden></section>
   <div id="app" hidden>
     <div id="bar">
+      <div id="tabs"><button type="button" id="tabKast" aria-pressed="true">💿 Kast</button><button type="button" id="tabWens" aria-pressed="false">⭐ Verlanglijst</button></div>
       <select id="kies" aria-label="Verzameling"></select>
       <select id="filter" aria-label="Soort"><option value="">💽 Alles</option><option value="album">Albums</option><option value="single">Singles</option></select>
       <select id="sorteer" aria-label="Sorteren">
@@ -103,6 +110,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
         <button type="button" id="titelZoek">🔎 Zoek op artiest en titel</button>
         <p id="scanInfo" role="status"></p>
         <p id="dubbel" role="alert" hidden></p>
+        <div id="gezocht" role="alert" hidden></div>
         <details id="dgBlok" hidden><summary>🔑 Discogs-sleutel (voor alle gebruikers)</summary>
           <p>Maak op discogs.com bij Settings → Developers een "personal access token" en plak die hier. Alle ingelogde gebruikers kunnen er dan mee zoeken.</p>
           <input id="dgToken" type="password" autocomplete="off" aria-label="Discogs-sleutel">
@@ -113,7 +121,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
       <label>💿 Naam van de plaat<input name="titel" required></label>
       <label id="bdeel" hidden>🔄 B-kant (optioneel)<input name="bkant"></label>
       <label>📅 Jaartal<input name="jaar" type="number" inputmode="numeric" min="1900" max="2100"></label>
-      <label>🛒 Aanschafdatum<input name="aangeschaft" type="date"></label>
+      <label id="koopdeel">🛒 Aanschafdatum<input name="aangeschaft" type="date"></label>
       <div>📸 Hoes (optioneel)
         <div class="foto">
           <label class="knop">📷 Maak foto<input name="camera" type="file" accept="image/*" capture="environment"></label>
@@ -121,7 +129,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
         </div>
         <img id="voorbeeld" alt="Voorbeeld van de hoes" hidden>
       </div>
-      <label class="check"><input name="tweedehands" type="checkbox"> ♻️ Tweedehands</label>
+      <label class="check" id="handdeel"><input name="tweedehands" type="checkbox"> ♻️ Tweedehands</label>
       <div id="albumdeel" class="breed">
         <label class="check"><input name="verzamel" type="checkbox"> 🌈 Verzamelalbum (artiest per nummer)</label>
         <b>🎵 Nummers (optioneel)</b>
@@ -133,8 +141,8 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
     </form>
     <p id="aantal"></p>
     <div id="kast"></div>
-    <button type="button" id="backup">💾 Volledige back-up (met hoesfoto's)</button>
-    <button type="button" id="terug">📂 Back-up terugzetten</button>
+    <button type="button" id="backup" hidden>💾 Volledige back-up (met hoesfoto's)</button>
+    <button type="button" id="terug" hidden>📂 Back-up terugzetten</button>
     <input type="file" id="bestand" accept=".zip,.json" hidden>
   </div>
   <dialog id="detail"></dialog>
@@ -151,7 +159,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
 import {getAuth,GoogleAuthProvider,signInWithPopup,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import {getFirestore,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,onSnapshot,query,where,writeBatch,arrayUnion,arrayRemove,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {initializeFirestore,persistentLocalCache,persistentMultipleTabManager,CACHE_SIZE_UNLIMITED,getDocFromCache,getDocFromServer,collection,doc,getDoc,getDocs,setDoc,addDoc,updateDoc,deleteDoc,onSnapshot,query,where,writeBatch,arrayUnion,arrayRemove,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 // Firebase-config
 const firebaseConfig={
@@ -165,11 +173,17 @@ const firebaseConfig={
 // Beheerder (zelfde adres als in firestore.rules)
 const BEHEERDER="abergmans@me.com";
 
-const app=initializeApp(firebaseConfig), auth=getAuth(app), db=getFirestore(app);
+const app=initializeApp(firebaseConfig), auth=getAuth(app), db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager(),cacheSizeBytes:CACHE_SIZE_UNLIMITED})});
+navigator.serviceWorker?.register("sw.js").catch(e=>console.warn("Offline niet beschikbaar",e));
+navigator.storage?.persist?.();
 const $=id=>document.getElementById(id), form=$("form");
 $("logo").onclick=()=>$("groot").showModal();
 $("groot").onclick=()=>$("groot").close();
-let ik,profiel,admin,lijst=[],stop,bewerk=null;
+let ik,profiel,admin,lijst=[],stop,bewerk=null,wensen=false;
+// Zonder bereik bevestigt de server niet: niet blijven wachten, Firestore verstuurt het later
+const schrijf=belofte=>{belofte.catch(fout);return Promise.race([belofte,new Promise(r=>setTimeout(r,1500))])};
+const toonNet=()=>$("net").hidden=navigator.onLine;
+addEventListener("online",toonNet); addEventListener("offline",toonNet); toonNet();
 
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 const fout=e=>$("melding").textContent="⚠️ Dat lukte niet: "+(e.code||e.message);
@@ -182,7 +196,8 @@ onAuthStateChanged(auth,async u=>{
   try{
     ik=u; admin=u.email===BEHEERDER;
     const ref=doc(db,"users",u.uid);
-    let s=await getDoc(ref);
+    let s=await getDocFromCache(ref).catch(()=>null);
+    if(!s?.exists()) s=await getDoc(ref);
     if(!s.exists()){
       await setDoc(ref,{naam:u.displayName||u.email,email:u.email,mag:[]});
       s=await getDoc(ref);
@@ -192,8 +207,13 @@ onAuthStateChanged(auth,async u=>{
     $("in").hidden=true; $("uit").hidden=false; $("wie").textContent=profiel.naam;
     if(!admin&&profiel.geblokkeerd){$("melding").textContent="🚫 Je account is geblokkeerd door de beheerder.";return}
     $("app").hidden=false; $("beheerBtn").hidden=!admin; $("dgBlok").hidden=!admin;
+    $("backup").hidden=$("terug").hidden=!admin;
     laadSleutel();
-    await vulKeuze(); toon();
+    $("kies").replaceChildren(new Option("🏠 Mijn Collectie",ik.uid));
+    toon(); vulKeuze().catch(e=>console.warn(e));
+    // Scanner alvast ophalen, zodat hij in de beurshal ook werkt
+    if(navigator.onLine) laadScanner().then(l=>l.detect(el("canvas",{width:64,height:64}))).catch(e=>console.warn(e));
+    if(!admin) getDocFromServer(ref).then(n=>{if(n.data()?.geblokkeerd){stop?.();$("app").hidden=true;$("melding").textContent="🚫 Je account is geblokkeerd door de beheerder."}}).catch(()=>{});
   }catch(e){fout(e)}
 });
 
@@ -204,7 +224,7 @@ async function vulKeuze(){
   const huidig=$("kies").value||ik.uid;
   let anderen;
   if(admin) anderen=(await gebruikers()).filter(g=>g.id!==ik.uid);
-  else anderen=(await Promise.all((profiel.mag||[]).map(id=>getDoc(doc(db,"users",id))))).filter(s=>s.exists()).map(s=>({id:s.id,...s.data()}));
+  else anderen=(await Promise.allSettled((profiel.mag||[]).map(id=>getDoc(doc(db,"users",id))))).map(x=>x.value).filter(s=>s?.exists()).map(s=>({id:s.id,...s.data()}));
   $("kies").replaceChildren(new Option("🏠 Mijn Collectie",ik.uid),...anderen.map(g=>new Option("👥 Collectie van "+g.naam,g.id)));
   $("kies").value=huidig;
 }
@@ -212,7 +232,7 @@ async function vulKeuze(){
 function toon(){
   stop?.();
   const wiens=$("kies").value;
-  $("nieuw").hidden=wiens!==ik.uid; sluit();
+  $("nieuw").hidden=wiens!==ik.uid&&!admin; sluit(); knopTekst();
   lijst=[]; teken();
   stop=onSnapshot(query(collection(db,"lps"),where("owner","==",wiens)),s=>{
     lijst=s.docs.map(d=>({id:d.id,...d.data()}));
@@ -220,12 +240,27 @@ function toon(){
     teken();
   },fout);
 }
+function knopTekst(){
+  const ander=$("kies").value!==ik.uid, naam=$("kies").selectedOptions[0]?.text.replace("👥 Collectie van ","");
+  $("nieuw").textContent=(wensen?"➕ Wens":"➕ Plaat")+(ander?" bij "+naam:"");
+}
+for(const [id,w] of [["tabKast",false],["tabWens",true]]) $(id).onclick=()=>{
+  wensen=w; $("tabKast").ariaPressed=String(!w); $("tabWens").ariaPressed=String(w);
+  sluit(); knopTekst(); teken();
+};
+async function koop(p){
+  try{
+    await schrijf(updateDoc(doc(db,"lps",p.id),{wens:false,aangeschaft:new Date().toLocaleDateString("sv")}));
+    $("melding").textContent="✅ "+p.titel+" staat nu in de kast.";
+  }catch(e){fout(e)}
+}
 $("kies").onchange=toon;
 $("zoek").oninput=$("filter").onchange=$("sorteer").onchange=teken;
 
 function teken(){
   const q=$("zoek").value.toLowerCase();
-  const zicht=lijst.filter(p=>(!$("filter").value||soortVan(p)===$("filter").value)&&
+  const deel=lijst.filter(p=>!!p.wens===wensen);
+  const zicht=deel.filter(p=>(!$("filter").value||soortVan(p)===$("filter").value)&&
     [p.artiest,p.titel,p.bkant,...(p.tracks||[]).flatMap(t=>[t.titel,t.artiest])].join(" ").toLowerCase().includes(q));
   const [veld,richting]=$("sorteer").value.split("-");
   if(richting) zicht.sort((a,b)=>{ // zonder jaartal of datum: achteraan
@@ -233,15 +268,16 @@ function teken(){
     if(!x||!y) return !x-!y;
     return richting==="op"?x.localeCompare(y):y.localeCompare(x);
   });
-  const singles=lijst.filter(p=>soortVan(p)==="single").length, albums=lijst.length-singles;
-  $("aantal").textContent="💽 "+albums+(albums===1?" album":" albums")+" · 🔸 "+singles+(singles===1?" single":" singles")+
-    (!zicht.length?" · 🙈 Geen platen gevonden.":zicht.length<lijst.length?" · "+zicht.length+" getoond":"");
+  const singles=deel.filter(p=>soortVan(p)==="single").length, albums=deel.length-singles;
+  $("aantal").textContent=(wensen?"⭐ Gezocht: ":"")+"💽 "+albums+(albums===1?" album":" albums")+" · 🔸 "+singles+(singles===1?" single":" singles")+
+    (!zicht.length?" · 🙈 Geen platen gevonden.":zicht.length<deel.length?" · "+zicht.length+" getoond":"");
   $("kast").replaceChildren(...zicht.map(p=>{
     const info=el("div",{className:"info"},
       el("b",{textContent:p.titel}), el("div",{textContent:p.bkant?"🔄 B: "+p.bkant:""}),el("div",{textContent:soortVan(p)==="single"?"🔸 Single":"💽 Album"}),el("div",{textContent:p.artiest?"🎤 "+p.artiest:""}),
       el("div",{textContent:[p.jaar?"📅 "+p.jaar:"",p.tweedehands?"♻️ 2e hands":""].filter(Boolean).join(" · ")}),
       el("div",{textContent:p.aangeschaft?"🛒 "+p.aangeschaft.split("-").reverse().join("-"):""}));
     if(soortVan(p)==="album") info.append(el("button",{textContent:"🎵 Nummers ("+(p.tracks?.length||0)+")",onclick:()=>toonDetail(p)}));
+    if(p.wens&&(p.owner===ik.uid||admin)) info.append(el("button",{textContent:"✅ Gekocht",className:"primary",onclick:()=>koop(p)}));
     if(p.owner===ik.uid||admin) info.append(
       el("button",{textContent:"✏️",ariaLabel:"Wijzig",onclick:()=>open(p)}),
       el("button",{textContent:"🗑️",ariaLabel:"Verwijder",onclick:()=>{if(confirm(p.titel+" verwijderen?"))deleteDoc(doc(db,"lps",p.id)).catch(fout)}}));
@@ -265,10 +301,23 @@ const omschrijf=p=>[(p.artiest?p.artiest+" – ":"")+p.titel,soortVan(p)==="sing
   p.aangeschaft?"gekocht "+p.aangeschaft.split("-").reverse().join("-"):""].filter(Boolean).join(" · ");
 function dubbels(){
   const v=form.elements, titel=v.titel.value.trim();
-  return lijst.filter(p=>p.id!==bewerk?.id&&(zelfdeCode(p,scanCode)||
+  return lijst.filter(p=>!p.wens&&p.id!==bewerk?.id&&(zelfdeCode(p,scanCode)||
     (titel&&soortVan(p)===v.soort.value&&zelfde(p,v.artiest.value,titel))));
 }
+function gewenst(){
+  const v=form.elements, titel=v.titel.value.trim();
+  return lijst.filter(p=>p.wens&&p.id!==bewerk?.id&&(zelfdeCode(p,scanCode)||
+    (titel&&soortVan(p)===v.soort.value&&zelfde(p,v.artiest.value,titel))));
+}
+function checkGezocht(){
+  const w=bewerk&&!bewerk.wens?[]:gewenst(), vak=$("gezocht"), nieuw=vak.hidden&&w.length;
+  vak.hidden=!w.length;
+  vak.replaceChildren(...w.map(p=>el("div",{},"⭐ Gezocht! Staat op de verlanglijst:\n"+omschrijf(p),
+    el("button",{type:"button",textContent:"✅ Gekocht, zet in de kast",onclick:()=>{sluit();koop(p)}}))));
+  if(nieuw){navigator.vibrate?.([100,80,100,80,300]);vak.scrollIntoView({block:"center"})}
+}
 function checkDubbel(){
+  checkGezocht();
   const d=dubbels(), vak=$("dubbel"), nieuw=vak.hidden&&d.length;
   vak.hidden=!d.length;
   vak.textContent=d.length?"⚠️ Let op, deze heb je al:\n"+d.map(omschrijf).join("\n"):"";
@@ -454,12 +503,13 @@ async function dgZoek(params,verlopen){
   const treffers=results.sort((x,y)=>nl(y)-nl(x)).slice(0,10);
   const heb=r=>{
     const [artiest,...rest]=r.title.split(" - "), titel=rest.join(" - ");
-    return lijst.some(p=>zelfdeCode(p,params.barcode)||zelfde(p,artiest,titel)||zelfde(p,artiest,titel.split(" / ")[0]));
+    const past=p=>zelfdeCode(p,params.barcode)||zelfde(p,artiest,titel)||zelfde(p,artiest,titel.split(" / ")[0]);
+    return lijst.some(p=>!p.wens&&past(p))?"⚠️ HEB JE AL":lijst.some(p=>p.wens&&past(p))?"⭐ GEZOCHT":"";
   };
   $("keuze").replaceChildren(el("h2",{textContent:"Welke is het?"}),
     ...treffers.map(r=>el("button",{type:"button",className:"keus",onclick:()=>{$("keuze").close();dgKies(r,verlopen)}},
       el("img",{src:r.thumb||"",alt:""}),
-      el("span",{textContent:[heb(r)?"⚠️ HEB JE AL":"",r.title,r.year,r.country,r.catno,r.format?.join(", ")].filter(Boolean).join(" · ")}))),
+      el("span",{textContent:[heb(r),r.title,r.year,r.country,r.catno,r.format?.join(", ")].filter(Boolean).join(" · ")}))),
     el("button",{type:"button",textContent:"✖️ Geen van deze",onclick:()=>$("keuze").close()}));
   $("scanInfo").textContent="";
   $("keuze").showModal();
@@ -486,6 +536,7 @@ async function gevonden(ruw){
   scanCode=barcode?code:""; checkDubbel();
   const ronde=++scanRonde, info=t=>$("scanInfo").textContent=t;
   const verlopen=()=>ronde!==scanRonde||form.hidden;
+  if(!navigator.onLine){info("📴 Geen bereik. "+(barcode?"De barcode is vergeleken met de bewaarde kast en verlanglijst. ":"")+"Typ artiest en titel om ook daarop te controleren.");return}
   info("🔎 Zoeken naar "+code+"…");
   try{
     if(dgSleutel){
@@ -523,8 +574,10 @@ function open(p){
   soortKeuze();
   if(p) for(const k of ["artiest","titel","bkant","jaar","aangeschaft"]) form.elements[k].value=p[k]||"";
   if(p) form.tweedehands.checked=p.tweedehands;
+  const wens=p?!!p.wens:wensen;
+  $("koopdeel").hidden=$("handdeel").hidden=wens;
   form.scrollIntoView();
-  $("dubbel").hidden=true; checkDubbel();
+  $("gezocht").hidden=true; $("dubbel").hidden=true; checkDubbel();
 }
 function sluit(){form.hidden=true;bewerk=null}
 $("nieuw").onclick=()=>open(null);
@@ -540,17 +593,20 @@ async function verklein(file){
 
 form.onsubmit=async e=>{
   e.preventDefault();
+  const wens=bewerk?!!bewerk.wens:wensen, wacht_op=bewerk?[]:gewenst();
+  if(wens&&wacht_op.length&&!confirm("Staat al op de verlanglijst. Toch opslaan?"))return;
   const al=bewerk?[]:dubbels();
   if(al.length&&!confirm("Deze heb je al:\n"+al.map(omschrijf).join("\n")+"\n\nToch opslaan?"))return;
   const knop=e.submitter; knop.disabled=true;
   try{
     const v=form.elements, file=v.camera.files[0]||v.hoes.files[0];
-    const data={owner:bewerk?.owner||ik.uid,barcode:scanCode,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
+    const data={wens,owner:bewerk?.owner||$("kies").value,barcode:scanCode,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
       aangeschaft:v.aangeschaft.value,tweedehands:v.tweedehands.checked,
       soort:v.soort.value,verzamel:v.soort.value==="album"&&v.verzamel.checked,tracks:leesTracks(),bkant:v.soort.value==="single"?v.bkant.value.trim():"",
       hoes:file?await verklein(file):(scanHoes||bewerk?.hoes||"")};
-    if(bewerk) await updateDoc(doc(db,"lps",bewerk.id),data);
-    else await addDoc(collection(db,"lps"),data);
+    await schrijf(bewerk?updateDoc(doc(db,"lps",bewerk.id),data):addDoc(collection(db,"lps"),data));
+    if(!wens&&wacht_op.length&&confirm("Deze stond op de verlanglijst. Daar weghalen?"))
+      wacht_op.forEach(p=>deleteDoc(doc(db,"lps",p.id)).catch(fout));
     sluit(); $("melding").textContent="✅ Opgeslagen.";
   }catch(err){fout(err)}
   knop.disabled=false;
@@ -559,6 +615,7 @@ form.onsubmit=async e=>{
 $("beheerBtn").onclick=()=>{$("beheer").hidden=!$("beheer").hidden;if(!$("beheer").hidden)beheer().catch(fout)};
 
 async function exporteer(knop){
+  if(!admin)return;
   knop.disabled=true;
   try{
     const XLSX=await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
@@ -575,9 +632,9 @@ async function exporteer(knop){
       const rijen=platen.filter(p=>p.owner===g.id)
         .sort((a,b)=>(a.artiest||a.titel).localeCompare(b.artiest||b.titel,"nl"))
         .map(p=>[soortVan(p)==="single"?"Single":"Album",p.artiest,p.titel,p.bkant||"",p.jaar?Number(p.jaar):"",p.tweedehands?"Ja":"Nee",
-          p.aangeschaft?p.aangeschaft.split("-").reverse().join("-"):"",p.hoes?"Ja":"Nee"]);
-      const blad=XLSX.utils.aoa_to_sheet([["Soort","Artiest","Plaat / A-kant","B-kant","Jaartal","2e hands","Aangeschaft","Hoesfoto"],...rijen]);
-      blad["!cols"]=[10,30,40,40,10,10,14,10].map(wch=>({wch}));
+          p.aangeschaft?p.aangeschaft.split("-").reverse().join("-"):"",p.hoes?"Ja":"Nee",p.wens?"Verlanglijst":"Kast"]);
+      const blad=XLSX.utils.aoa_to_sheet([["Soort","Artiest","Plaat / A-kant","B-kant","Jaartal","2e hands","Aangeschaft","Hoesfoto","Lijst"],...rijen]);
+      blad["!cols"]=[10,30,40,40,10,10,14,10,14].map(wch=>({wch}));
       XLSX.utils.book_append_sheet(boek,blad,tab);
     }
     XLSX.utils.book_append_sheet(boek,XLSX.utils.aoa_to_sheet(nummers),"Nummers");
@@ -588,6 +645,7 @@ async function exporteer(knop){
 
 // Volledige back-up: de beheerder krijgt alles, een gebruiker de eigen collectie
 async function backup(){
+  if(!admin)return;
   const knop=$("backup"); knop.disabled=true;
   $("melding").textContent="⏳ Back-up maken…";
   try{
@@ -610,7 +668,7 @@ async function backup(){
       }catch(e){console.warn("Hoes niet opgehaald",p.titel,e);foto="";mis++}
       platen.push({...p,hoesBestand:foto});
       rijen.push("<tr><td>"+(foto?'<img src="'+veilig(foto)+'" width="100" alt="">':"")+"</td>"+
-        [namen[p.owner],soortVan(p),p.artiest,p.titel,p.bkant,p.jaar,p.aangeschaft,p.tweedehands?"2e hands":"",
+        [namen[p.owner],soortVan(p),p.artiest,p.titel,p.bkant,p.jaar,p.aangeschaft,p.wens?"Gezocht":p.tweedehands?"2e hands":"",
           (p.tracks||[]).map(t=>t.titel).join(", ")].map(c=>"<td>"+veilig(c)+"</td>").join("")+"</tr>");
     }
     bestanden["platenkast.json"]=strToU8(JSON.stringify({gemaakt:new Date().toISOString(),
@@ -631,6 +689,7 @@ $("backup").onclick=backup;
 
 // Back-up terugzetten: ontbrekende platen komen terug, bestaande alleen na toestemming
 async function zetTerug(file){
+  if(!admin)return;
   const knop=$("terug"), meld=t=>{$("melding").textContent=t;$("melding").scrollIntoView()};
   knop.disabled=true;
   try{
