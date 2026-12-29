@@ -64,6 +64,9 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
 #groot img{width:100%;height:100%;object-fit:contain}
 #groot[open] img{animation:zoom .25s ease-out}
 @keyframes zoom{from{transform:scale(.2);opacity:0}}
+#dubbel{margin:0;padding:12px;border-radius:12px;background:var(--l);color:#2b1640;font-weight:800;white-space:pre-line}
+#aantal{font-weight:800}
+#backup,#terug{display:block;margin:20px auto 0}
 [hidden]{display:none!important}
 </style>
 </head>
@@ -84,6 +87,13 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
     <div id="bar">
       <select id="kies" aria-label="Verzameling"></select>
       <select id="filter" aria-label="Soort"><option value="">💽 Alles</option><option value="album">Albums</option><option value="single">Singles</option></select>
+      <select id="sorteer" aria-label="Sorteren">
+        <option value="artiest">🔤 Op artiest</option>
+        <option value="jaar-op">📅 Jaartal: oud → nieuw</option>
+        <option value="jaar-af">📅 Jaartal: nieuw → oud</option>
+        <option value="aangeschaft-af">🛒 Laatst aangeschaft eerst</option>
+        <option value="aangeschaft-op">🛒 Langst in bezit eerst</option>
+      </select>
       <input id="zoek" type="search" placeholder="🔍 Zoek artiest, plaat of nummer" aria-label="Zoeken">
       <button id="nieuw" class="primary">➕ Plaat</button>
     </div>
@@ -92,6 +102,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
         <button type="button" id="scanBtn" class="primary">📷 Scan barcode</button>
         <button type="button" id="titelZoek">🔎 Zoek op artiest en titel</button>
         <p id="scanInfo" role="status"></p>
+        <p id="dubbel" role="alert" hidden></p>
         <details id="dgBlok" hidden><summary>🔑 Discogs-sleutel (voor alle gebruikers)</summary>
           <p>Maak op discogs.com bij Settings → Developers een "personal access token" en plak die hier. Alle ingelogde gebruikers kunnen er dan mee zoeken.</p>
           <input id="dgToken" type="password" autocomplete="off" aria-label="Discogs-sleutel">
@@ -122,6 +133,9 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
     </form>
     <p id="aantal"></p>
     <div id="kast"></div>
+    <button type="button" id="backup">💾 Volledige back-up (met hoesfoto's)</button>
+    <button type="button" id="terug">📂 Back-up terugzetten</button>
+    <input type="file" id="bestand" accept=".zip,.json" hidden>
   </div>
   <dialog id="detail"></dialog>
   <dialog id="keuze"></dialog>
@@ -202,18 +216,26 @@ function toon(){
   lijst=[]; teken();
   stop=onSnapshot(query(collection(db,"lps"),where("owner","==",wiens)),s=>{
     lijst=s.docs.map(d=>({id:d.id,...d.data()}));
-    lijst.sort((a,b)=>(a.artiest||a.titel).localeCompare(b.artiest||b.titel,"nl"));
+    lijst.sort((a,b)=>(a.artiest||a.titel).localeCompare(b.artiest||b.titel,"nl")||a.titel.localeCompare(b.titel,"nl"));
     teken();
   },fout);
 }
 $("kies").onchange=toon;
-$("zoek").oninput=$("filter").onchange=teken;
+$("zoek").oninput=$("filter").onchange=$("sorteer").onchange=teken;
 
 function teken(){
   const q=$("zoek").value.toLowerCase();
   const zicht=lijst.filter(p=>(!$("filter").value||soortVan(p)===$("filter").value)&&
     [p.artiest,p.titel,p.bkant,...(p.tracks||[]).flatMap(t=>[t.titel,t.artiest])].join(" ").toLowerCase().includes(q));
-  $("aantal").textContent=zicht.length?"💿 "+zicht.length+(zicht.length===1?" plaat":" platen"):"🙈 Geen platen gevonden.";
+  const [veld,richting]=$("sorteer").value.split("-");
+  if(richting) zicht.sort((a,b)=>{ // zonder jaartal of datum: achteraan
+    const x=String(a[veld]||""),y=String(b[veld]||"");
+    if(!x||!y) return !x-!y;
+    return richting==="op"?x.localeCompare(y):y.localeCompare(x);
+  });
+  const singles=lijst.filter(p=>soortVan(p)==="single").length, albums=lijst.length-singles;
+  $("aantal").textContent="💽 "+albums+(albums===1?" album":" albums")+" · 🔸 "+singles+(singles===1?" single":" singles")+
+    (!zicht.length?" · 🙈 Geen platen gevonden.":zicht.length<lijst.length?" · "+zicht.length+" getoond":"");
   $("kast").replaceChildren(...zicht.map(p=>{
     const info=el("div",{className:"info"},
       el("b",{textContent:p.titel}), el("div",{textContent:p.bkant?"🔄 B: "+p.bkant:""}),el("div",{textContent:soortVan(p)==="single"?"🔸 Single":"💽 Album"}),el("div",{textContent:p.artiest?"🎤 "+p.artiest:""}),
@@ -230,6 +252,29 @@ function teken(){
 }
 
 const soortVan=p=>p.soort||"album";
+
+// ---- Dubbelcheck ----
+let scanCode="";
+const norm=t=>{
+  const s=String(t||"").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/\(\d+\)|\*/g,"").trim();
+  return s.replace(/^(the|de|het) /,"").replace(/&| and | en /g," ").replace(/[^\p{L}\p{N}]+/gu,"")||s;
+};
+const zelfde=(p,artiest,titel)=>norm(p.titel)===norm(titel)&&(!norm(artiest)||!norm(p.artiest)||norm(artiest)===norm(p.artiest));
+const zelfdeCode=(p,code)=>!!(code&&p.barcode)&&p.barcode.replace(/^0+/,"")===code.replace(/^0+/,"");
+const omschrijf=p=>[(p.artiest?p.artiest+" – ":"")+p.titel,soortVan(p)==="single"?"single":"album",p.jaar,
+  p.aangeschaft?"gekocht "+p.aangeschaft.split("-").reverse().join("-"):""].filter(Boolean).join(" · ");
+function dubbels(){
+  const v=form.elements, titel=v.titel.value.trim();
+  return lijst.filter(p=>p.id!==bewerk?.id&&(zelfdeCode(p,scanCode)||
+    (titel&&soortVan(p)===v.soort.value&&zelfde(p,v.artiest.value,titel))));
+}
+function checkDubbel(){
+  const d=dubbels(), vak=$("dubbel"), nieuw=vak.hidden&&d.length;
+  vak.hidden=!d.length;
+  vak.textContent=d.length?"⚠️ Let op, deze heb je al:\n"+d.map(omschrijf).join("\n"):"";
+  if(nieuw){navigator.vibrate?.([200,100,200]);vak.scrollIntoView({block:"center"})}
+}
+form.addEventListener("input",checkDubbel);
 function trackRij(t={}){
   const veld=(klas,tekst,waarde)=>el("input",{className:klas,placeholder:tekst,ariaLabel:tekst,value:waarde||""});
   const rij=el("div",{className:"track"},veld("tn","Naam nummer",t.titel),veld("tt","3:45",t.tijd),
@@ -382,6 +427,7 @@ function vul({single,artiest,titel,jaar,tracks}){
   $("tracks").replaceChildren(...(tracks.length?tracks:[{}]).map(trackRij));
   soortKeuze();
   $("scanInfo").textContent="✅ Gevonden. Controleer de gegevens en tik op Opslaan.";
+  checkDubbel();
 }
 const schoon=a=>(a||[]).map((x,i)=>x.name.replace(/ \(\d+\)$/,"")+(i<a.length-1?" "+(x.join||"&")+" ":"")).join("");
 
@@ -405,11 +451,15 @@ async function dgZoek(params,verlopen){
   if(verlopen())return true;
   if(!results.length)return false;
   const nl=r=>(r.country==="Netherlands"?2:0)+(r.format?.includes("Vinyl")?1:0);
-  const lijst=results.sort((x,y)=>nl(y)-nl(x)).slice(0,10);
+  const treffers=results.sort((x,y)=>nl(y)-nl(x)).slice(0,10);
+  const heb=r=>{
+    const [artiest,...rest]=r.title.split(" - "), titel=rest.join(" - ");
+    return lijst.some(p=>zelfdeCode(p,params.barcode)||zelfde(p,artiest,titel)||zelfde(p,artiest,titel.split(" / ")[0]));
+  };
   $("keuze").replaceChildren(el("h2",{textContent:"Welke is het?"}),
-    ...lijst.map(r=>el("button",{type:"button",className:"keus",onclick:()=>{$("keuze").close();dgKies(r,verlopen)}},
+    ...treffers.map(r=>el("button",{type:"button",className:"keus",onclick:()=>{$("keuze").close();dgKies(r,verlopen)}},
       el("img",{src:r.thumb||"",alt:""}),
-      el("span",{textContent:[r.title,r.year,r.country,r.catno,r.format?.join(", ")].filter(Boolean).join(" · ")}))),
+      el("span",{textContent:[heb(r)?"⚠️ HEB JE AL":"",r.title,r.year,r.country,r.catno,r.format?.join(", ")].filter(Boolean).join(" · ")}))),
     el("button",{type:"button",textContent:"✖️ Geen van deze",onclick:()=>$("keuze").close()}));
   $("scanInfo").textContent="";
   $("keuze").showModal();
@@ -433,6 +483,7 @@ async function gevonden(ruw){
   if(code.length<3){$("scanStatus").textContent="Dat nummer is te kort.";return}
   $("scan").close(); stopCamera();
   $("code").value=code;
+  scanCode=barcode?code:""; checkDubbel();
   const ronde=++scanRonde, info=t=>$("scanInfo").textContent=t;
   const verlopen=()=>ronde!==scanRonde||form.hidden;
   info("🔎 Zoeken naar "+code+"…");
@@ -465,7 +516,7 @@ async function gevonden(ruw){
 
 function open(p){
   form.reset(); bewerk=p; form.hidden=false; voorbeeld(p?.hoes);
-  scanHoes=""; scanRonde++; $("code").value=""; $("scanInfo").textContent="";
+  scanHoes=""; scanCode=p?.barcode||""; scanRonde++; $("code").value=""; $("scanInfo").textContent="";
   form.elements.soort.value=p?soortVan(p):"album";
   form.elements.verzamel.checked=!!p?.verzamel;
   $("tracks").replaceChildren(...(p?.tracks?.length?p.tracks:[{}]).map(trackRij));
@@ -473,6 +524,7 @@ function open(p){
   if(p) for(const k of ["artiest","titel","bkant","jaar","aangeschaft"]) form.elements[k].value=p[k]||"";
   if(p) form.tweedehands.checked=p.tweedehands;
   form.scrollIntoView();
+  $("dubbel").hidden=true; checkDubbel();
 }
 function sluit(){form.hidden=true;bewerk=null}
 $("nieuw").onclick=()=>open(null);
@@ -488,10 +540,12 @@ async function verklein(file){
 
 form.onsubmit=async e=>{
   e.preventDefault();
+  const al=bewerk?[]:dubbels();
+  if(al.length&&!confirm("Deze heb je al:\n"+al.map(omschrijf).join("\n")+"\n\nToch opslaan?"))return;
   const knop=e.submitter; knop.disabled=true;
   try{
     const v=form.elements, file=v.camera.files[0]||v.hoes.files[0];
-    const data={owner:bewerk?.owner||ik.uid,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
+    const data={owner:bewerk?.owner||ik.uid,barcode:scanCode,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
       aangeschaft:v.aangeschaft.value,tweedehands:v.tweedehands.checked,
       soort:v.soort.value,verzamel:v.soort.value==="album"&&v.verzamel.checked,tracks:leesTracks(),bkant:v.soort.value==="single"?v.bkant.value.trim():"",
       hoes:file?await verklein(file):(scanHoes||bewerk?.hoes||"")};
@@ -531,6 +585,90 @@ async function exporteer(knop){
   }catch(e){fout(e)}
   knop.disabled=false;
 }
+
+// Volledige back-up: de beheerder krijgt alles, een gebruiker de eigen collectie
+async function backup(){
+  const knop=$("backup"); knop.disabled=true;
+  $("melding").textContent="⏳ Back-up maken…";
+  try{
+    const {zipSync,strToU8}=await import("https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js");
+    const lps=collection(db,"lps");
+    const snap=await getDocs(admin?lps:query(lps,where("owner","==",ik.uid)));
+    const wie=admin?await gebruikers():[{id:ik.uid,...profiel}];
+    const namen=Object.fromEntries(wie.map(g=>[g.id,g.naam||g.email]));
+    const bestanden={}, platen=[], rijen=[];
+    const veilig=t=>String(t??"").replace(/[&<>"]/g,c=>"&#"+c.charCodeAt(0)+";");
+    let mis=0;
+    for(const d of snap.docs){
+      const p={id:d.id,...d.data()};
+      let foto="";
+      if(p.hoes) try{
+        const h=await fetch(p.hoes);
+        if(!h.ok) throw new Error(h.status);
+        foto="hoezen/"+(norm(p.titel).slice(0,30)||"plaat")+"-"+d.id+".jpg";
+        bestanden[foto]=[new Uint8Array(await h.arrayBuffer()),{level:0}];
+      }catch(e){console.warn("Hoes niet opgehaald",p.titel,e);foto="";mis++}
+      platen.push({...p,hoesBestand:foto});
+      rijen.push("<tr><td>"+(foto?'<img src="'+veilig(foto)+'" width="100" alt="">':"")+"</td>"+
+        [namen[p.owner],soortVan(p),p.artiest,p.titel,p.bkant,p.jaar,p.aangeschaft,p.tweedehands?"2e hands":"",
+          (p.tracks||[]).map(t=>t.titel).join(", ")].map(c=>"<td>"+veilig(c)+"</td>").join("")+"</tr>");
+    }
+    bestanden["platenkast.json"]=strToU8(JSON.stringify({gemaakt:new Date().toISOString(),
+      gebruikers:wie.map(g=>({id:g.id,naam:g.naam,email:g.email,mag:g.mag||[]})),platen},null,1));
+    bestanden["overzicht.html"]=strToU8('<!DOCTYPE html><meta charset="utf-8"><title>Platenkast back-up</title>'+
+      "<style>body{font-family:sans-serif}td,th{border-bottom:1px solid #ccc;padding:6px;text-align:left}</style><table><tr>"+
+      ["Hoes","Eigenaar","Soort","Artiest","Plaat","B-kant","Jaar","Aangeschaft","Staat","Nummers"].map(k=>"<th>"+k+"</th>").join("")+
+      "</tr>"+rijen.join("")+"</table>");
+    const url=URL.createObjectURL(new Blob([zipSync(bestanden)],{type:"application/zip"}));
+    el("a",{href:url,download:"platenkast-backup-"+new Date().toLocaleDateString("sv")+".zip"}).click();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    $("melding").textContent="✅ Back-up gemaakt: "+platen.length+" platen."+(mis?" ⚠️ "+mis+" hoesfoto('s) niet opgehaald.":"");
+    $("melding").scrollIntoView();
+  }catch(e){fout(e);$("melding").scrollIntoView()}
+  knop.disabled=false;
+}
+$("backup").onclick=backup;
+
+// Back-up terugzetten: ontbrekende platen komen terug, bestaande alleen na toestemming
+async function zetTerug(file){
+  const knop=$("terug"), meld=t=>{$("melding").textContent=t;$("melding").scrollIntoView()};
+  knop.disabled=true;
+  try{
+    meld("⏳ Back-up lezen…");
+    let inhoud={}, tekst;
+    if(/\.zip$/i.test(file.name)){
+      const {unzipSync,strFromU8}=await import("https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js");
+      inhoud=unzipSync(new Uint8Array(await file.arrayBuffer()));
+      if(!inhoud["platenkast.json"]) throw new Error("dit is geen back-up van de platenkast");
+      tekst=strFromU8(inhoud["platenkast.json"]);
+    }else tekst=await file.text();
+    const {platen}=JSON.parse(tekst);
+    if(!Array.isArray(platen)) throw new Error("dit is geen back-up van de platenkast");
+    const goed=platen.filter(p=>typeof p.id==="string"&&p.id&&!p.id.includes("/")&&p.owner&&typeof p.titel==="string"&&(admin||p.owner===ik.uid));
+    const lps=collection(db,"lps");
+    const nu=new Set((await getDocs(admin?lps:query(lps,where("owner","==",ik.uid)))).docs.map(d=>d.id));
+    const weg=goed.filter(p=>!nu.has(p.id)), er=goed.filter(p=>nu.has(p.id));
+    if(!goed.length) return meld("🙈 Geen platen in deze back-up die jij kunt terugzetten.");
+    if(!confirm("In de back-up: "+goed.length+" platen.\n"+weg.length+" ontbreken nu, "+er.length+" staan er al.\n\nDoorgaan?")) return meld("Niets teruggezet.");
+    const over=er.length&&confirm("Ook de "+er.length+" bestaande platen overschrijven met de back-up?\nLatere wijzigingen gaan dan verloren.\n\nOK = overschrijven, Annuleren = alleen ontbrekende terugzetten");
+    const doen=over?goed:weg;
+    let klaar=0, mis=0;
+    for(const {id,hoesBestand,...data} of doen){
+      meld("⏳ Terugzetten: "+(klaar+mis+1)+" van "+doen.length+"…");
+      try{
+        // Stond er alleen een link als hoes, gebruik dan de foto uit de zip
+        const foto=inhoud[hoesBestand];
+        if(foto&&!data.hoes?.startsWith("data:")) data.hoes=await verklein(new Blob([foto],{type:"image/jpeg"}));
+        await setDoc(doc(db,"lps",id),data);
+        klaar++;
+      }catch(e){console.warn("Niet teruggezet",data.titel,e);mis++}
+    }
+    meld("✅ "+klaar+" platen teruggezet."+(mis?" ⚠️ "+mis+" mislukt.":""));
+  }catch(e){fout(e);$("melding").scrollIntoView()}
+  finally{knop.disabled=false}
+}
+$("terug").onclick=()=>$("bestand").click();
+$("bestand").onchange=e=>{const file=e.target.files[0];e.target.value="";if(file)zetTerug(file)};
 
 async function verwijder(g,alle,knop){
   if(!confirm(g.naam+" en al zijn/haar platen definitief verwijderen?"))return;
