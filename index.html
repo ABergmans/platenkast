@@ -107,6 +107,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
     <form id="form" hidden>
       <div class="breed">
         <button type="button" id="scanBtn" class="primary">📷 Scan barcode</button>
+        <button type="button" id="catBtn">🔢 Zoek op catalogusnummer</button>
         <button type="button" id="titelZoek">🔎 Zoek op artiest en titel</button>
         <p id="scanInfo" role="status"></p>
         <p id="dubbel" role="alert" hidden></p>
@@ -148,11 +149,11 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
   <dialog id="detail"></dialog>
   <dialog id="keuze"></dialog>
   <dialog id="scan">
-    <h2>📷 Richt op de barcode</h2>
+    <h2 id="scanKop">📷 Richt op de barcode</h2>
     <video id="lezer" autoplay muted playsinline></video>
     <p id="scanStatus" role="status"></p>
     <label class="knop">📸 Of maak een foto van de streepjes<input id="codeFoto" type="file" accept="image/*" capture="environment"></label>
-    <label>Of typ de barcode of het catalogusnummer<input id="code" autocomplete="off" autocapitalize="characters"></label>
+    <label><span id="codeTekst">Of typ de barcode</span><input id="code" autocomplete="off" autocapitalize="characters"></label>
     <p><button type="button" id="codeZoek" class="primary">🔍 Zoek</button> <button type="button" id="scanStop">✖️ Sluiten</button></p>
   </dialog>
 </main>
@@ -385,8 +386,16 @@ function stopCamera(){
   stroom?.getTracks().forEach(t=>t.stop());
   stroom=null; $("lezer").srcObject=null;
 }
+// Hetzelfde venster, met of zonder camera
+function scanVorm(cat){
+  $("scanKop").textContent=cat?"🔢 Zoek op catalogusnummer":"📷 Richt op de barcode";
+  $("codeTekst").textContent=cat?"Typ het catalogusnummer (staat op de rug van de hoes of op het label)":"Of typ de barcode";
+  $("lezer").hidden=$("codeFoto").parentElement.hidden=cat;
+  $("code").value=""; $("scanStatus").textContent="";
+}
+$("catBtn").onclick=()=>{stopCamera();scanVorm(true);$("scan").showModal();$("code").focus()};
 $("scanBtn").onclick=async()=>{
-  stopCamera();
+  stopCamera(); scanVorm(false);
   const ronde=cameraRonde, status=t=>$("scanStatus").textContent=t;
   status("Camera starten…"); $("scan").showModal();
   try{
