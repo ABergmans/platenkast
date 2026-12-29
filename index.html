@@ -173,6 +173,8 @@ const firebaseConfig={
 };
 // Beheerder (zelfde adres als in firestore.rules)
 const BEHEERDER="abergmans@me.com";
+// Web-app-URL van het Google Apps Script dat de aanmeldmail stuurt (eindigt op /exec)
+const MELD_URL="https://script.google.com/macros/s/AKfycbyHxll0m6qh5EBG0reM1iMb81Pt8HE-ZJG0I9l_9ovHOcSanP4oaWvc241frr1TSB_d8Q/exec";
 
 const app=initializeApp(firebaseConfig), auth=getAuth(app), db=initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager(),cacheSizeBytes:CACHE_SIZE_UNLIMITED})});
 navigator.serviceWorker?.register("sw.js").catch(e=>console.warn("Offline niet beschikbaar",e));
@@ -200,16 +202,18 @@ onAuthStateChanged(auth,async u=>{
     let s=await getDocFromCache(ref).catch(()=>null);
     if(!s?.exists()) s=await getDoc(ref);
     if(!s.exists()){
-      await setDoc(ref,{naam:u.displayName||u.email,email:u.email,mag:[]});
+      await setDoc(ref,{naam:u.displayName||u.email,email:u.email,mag:[],...(admin?{}:{wacht:true})});
       s=await getDoc(ref);
     }
     profiel=s.data();
     updateDoc(ref,{laatst:serverTimestamp()}).catch(e=>console.warn("Inlogtijd niet opgeslagen",e));
     $("in").hidden=true; $("uit").hidden=false; $("wie").textContent=profiel.naam;
     if(!admin&&profiel.geblokkeerd){$("melding").textContent="🚫 Je account is geblokkeerd door de beheerder.";return}
+    if(!admin&&profiel.wacht){wachtOpToestemming(u,ref);return}
     $("app").hidden=false; $("beheerBtn").hidden=!admin; $("dgBlok").hidden=!admin;
     $("backup").hidden=$("terug").hidden=!admin;
     laadSleutel();
+    if(admin) volgAanmeldingen();
     $("kies").replaceChildren(new Option("🏠 Mijn Collectie",ik.uid));
     toon(); vulKeuze().catch(e=>console.warn(e));
     // Scanner alvast ophalen, zodat hij in de beurshal ook werkt
@@ -218,13 +222,35 @@ onAuthStateChanged(auth,async u=>{
   }catch(e){fout(e)}
 });
 
+// Nieuwe gebruiker: mail de beheerder en wacht tot die toestemming geeft
+function wachtOpToestemming(u,ref){
+  $("melding").textContent="⏳ Je aanmelding is ontvangen. Zodra de beheerder toestemming geeft, opent de platenkast vanzelf.";
+  // Het script controleert het token en stuurt hooguit één mail per 6 uur per gebruiker
+  if(MELD_URL) u.getIdToken().then(token=>fetch(MELD_URL,{method:"POST",mode:"no-cors",body:token})).catch(e=>console.warn("Aanmeldmail niet verstuurd",e));
+  const klaar=onSnapshot(ref,s=>{
+    const d=s.data();
+    if(d?.geblokkeerd){klaar();$("melding").textContent="🚫 Je aanmelding is niet goedgekeurd."}
+    else if(d&&!d.wacht){klaar();location.reload()}
+  },fout);
+}
+// Beheerder: aantal wachtenden op de Beheer-knop, en de lijst direct bijwerken
+let openBeheer=new URLSearchParams(location.search).has("beheer");
+function volgAanmeldingen(){
+  onSnapshot(query(collection(db,"users"),where("wacht","==",true)),s=>{
+    $("beheerBtn").textContent="⚙️ Beheer"+(s.size?" ("+s.size+" nieuw)":"");
+    if(openBeheer){openBeheer=false;$("beheer").hidden=false}
+    if(!$("beheer").hidden) beheer().catch(fout);
+    vulKeuze().catch(e=>console.warn(e));
+  },fout);
+}
+
 async function gebruikers(){
   return (await getDocs(collection(db,"users"))).docs.map(d=>({id:d.id,...d.data()}));
 }
 async function vulKeuze(){
   const huidig=$("kies").value||ik.uid;
   let anderen;
-  if(admin) anderen=(await gebruikers()).filter(g=>g.id!==ik.uid);
+  if(admin) anderen=(await gebruikers()).filter(g=>g.id!==ik.uid&&!g.wacht);
   else anderen=(await Promise.allSettled((profiel.mag||[]).map(id=>getDoc(doc(db,"users",id))))).map(x=>x.value).filter(s=>s?.exists()).map(s=>({id:s.id,...s.data()}));
   $("kies").replaceChildren(new Option("🏠 Mijn Collectie",ik.uid),...anderen.map(g=>new Option("👥 Collectie van "+g.naam,g.id)));
   $("kies").value=huidig;
@@ -760,7 +786,15 @@ async function verwijder(g,alle,knop){
 }
 
 async function beheer(){
-  const alle=await gebruikers(), anderen=alle.filter(g=>g.email!==BEHEERDER);
+  const alle=await gebruikers(), nieuwe=alle.filter(g=>g.wacht&&g.email!==BEHEERDER), anderen=alle.filter(g=>!g.wacht&&g.email!==BEHEERDER);
+  const beslis=(g,mag,knop)=>{
+    knop.disabled=true;
+    updateDoc(doc(db,"users",g.id),mag?{wacht:false}:{wacht:false,geblokkeerd:true}).catch(e=>{knop.disabled=false;fout(e)});
+  };
+  const aanvragen=nieuwe.map(g=>el("div",{},
+    el("p",{textContent:"🆕 "+g.naam+" ("+g.email+") wil toegang."}),
+    el("button",{textContent:"✅ Toestaan",className:"primary",onclick:e=>beslis(g,true,e.currentTarget)})," ",
+    el("button",{textContent:"✖️ Weigeren",onclick:e=>beslis(g,false,e.currentTarget)})));
   const vink=(tekst,aan,actie)=>el("label",{className:"check"},
     el("input",{type:"checkbox",checked:aan,onchange:()=>actie().then(beheer).then(vulKeuze).catch(fout)}),tekst);
   const koppel=(a,b,aan)=>{ // wederzijds
@@ -769,7 +803,7 @@ async function beheer(){
     w.update(doc(db,"users",b),{mag:f(a)});
     return w.commit();
   };
-  $("beheer").replaceChildren(el("h2",{textContent:"👥 Gebruikers"}),
+  $("beheer").replaceChildren(el("h2",{textContent:"👥 Gebruikers"}),...aanvragen,
     el("button",{textContent:"📊 Download Excel",className:"primary",onclick:e=>exporteer(e.currentTarget)}),
     ...(anderen.length?anderen.map(g=>el("div",{},
       el("h3",{textContent:g.naam+" ("+g.email+")"}),
@@ -777,7 +811,7 @@ async function beheer(){
       vink("🚫 Geblokkeerd",!!g.geblokkeerd,()=>updateDoc(doc(db,"users",g.id),{geblokkeerd:!g.geblokkeerd})),
       ...anderen.filter(x=>x.id!==g.id).map(x=>vink("👀 Kijkt samen met "+x.naam,g.mag.includes(x.id),()=>koppel(g.id,x.id,g.mag.includes(x.id)))),
       el("button",{textContent:"🗑️ Verwijder gebruiker",onclick:e=>verwijder(g,alle,e.currentTarget)})
-    )):[el("p",{textContent:"Nog niemand anders heeft ingelogd."})]));
+    )):[el("p",{textContent:"Nog geen andere goedgekeurde gebruikers."})]));
 }
 </script>
 </body>
