@@ -82,6 +82,10 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
       <button id="nieuw" class="primary">➕ Plaat</button>
     </div>
     <form id="form" hidden>
+      <div class="breed">
+        <button type="button" id="scanBtn" class="primary">📷 Scan barcode</button>
+        <p id="scanInfo" role="status"></p>
+      </div>
       <label>💽 Soort<select name="soort"><option value="album">Album</option><option value="single">Single</option></select></label>
       <label>🎤 Artiest (optioneel)<input name="artiest"></label>
       <label>💿 Naam van de plaat<input name="titel" required></label>
@@ -109,6 +113,13 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
     <div id="kast"></div>
   </div>
   <dialog id="detail"></dialog>
+  <dialog id="scan">
+    <h2>📷 Richt op de barcode</h2>
+    <div id="lezer"></div>
+    <p id="scanStatus" role="status"></p>
+    <label>Of typ het nummer<input id="code" inputmode="numeric" autocomplete="off"></label>
+    <p><button type="button" id="codeZoek" class="primary">🔍 Zoek</button> <button type="button" id="scanStop">✖️ Sluiten</button></p>
+  </dialog>
 </main>
 <script type="module">
 import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
@@ -250,8 +261,87 @@ for(const [naam,ander] of [["camera","hoes"],["hoes","camera"]]){
   };
 }
 
+// ---- Barcodescanner + MusicBrainz ----
+let scanner=null, scanHoes="", scanRonde=0;
+const wacht=ms=>new Promise(r=>setTimeout(r,ms));
+function laadScanner(){
+  if(window.Html5Qrcode) return Promise.resolve();
+  return new Promise((ok,nee)=>document.head.append(el("script",{src:"https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js",onload:ok,onerror:()=>nee(new Error("scanner niet geladen"))})));
+}
+async function stopCamera(){
+  const s=scanner; scanner=null;
+  if(s) try{await s.stop();s.clear()}catch(e){console.warn(e)}
+}
+$("scanBtn").onclick=async()=>{
+  $("code").value=""; $("scanStatus").textContent="Camera starten…"; $("scan").showModal();
+  try{
+    await laadScanner();
+    if(!$("scan").open) return;
+    const F=Html5QrcodeSupportedFormats;
+    const s=new Html5Qrcode("lezer",{formatsToSupport:[F.EAN_13,F.EAN_8,F.UPC_A,F.UPC_E],verbose:false});
+    let klaar=false;
+    await s.start({facingMode:"environment"},{fps:10,qrbox:(b,h)=>({width:Math.floor(b*.85),height:Math.floor(h*.45)})},
+      code=>{if(!klaar){klaar=true;gevonden(code)}},()=>{});
+    scanner=s;
+    if(!$("scan").open) await stopCamera();
+    else $("scanStatus").textContent="Houd de barcode in het kader.";
+  }catch(e){console.warn(e);$("scanStatus").textContent="⚠️ Camera niet beschikbaar. Typ het nummer hieronder."}
+};
+$("scan").onclose=stopCamera;
+$("scanStop").onclick=()=>$("scan").close();
+$("codeZoek").onclick=()=>gevonden($("code").value);
+$("code").onkeydown=e=>{if(e.key==="Enter")gevonden($("code").value)};
+
+async function mb(pad){
+  const r=await fetch("https://musicbrainz.org/ws/2/"+pad+"&fmt=json");
+  if(!r.ok) throw new Error("MusicBrainz "+r.status);
+  return r.json();
+}
+const artiestVan=c=>(c||[]).map(a=>a.name+(a.joinphrase||"")).join("");
+const duur=ms=>{if(!ms)return"";const t=Math.round(ms/1000);return Math.floor(t/60)+":"+String(t%60).padStart(2,"0")};
+
+async function gevonden(ruw){
+  const code=ruw.replace(/\D/g,"");
+  if(code.length<8){$("scanStatus").textContent="Dat nummer is te kort.";return}
+  $("scan").close();
+  const ronde=++scanRonde, info=t=>$("scanInfo").textContent=t;
+  const verlopen=()=>ronde!==scanRonde||form.hidden;
+  info("🔎 Zoeken naar "+code+"…");
+  try{
+    // iPhone leest een UPC soms met een 0 ervoor: beide varianten zoeken
+    const varianten=code.length===13&&code[0]==="0"?[code,code.slice(1)]:code.length===12?[code,"0"+code]:[code];
+    const {releases=[]}=await mb("release?query=barcode:("+varianten.join(" OR ")+")&limit=10");
+    if(verlopen())return;
+    if(!releases.length){info("🙈 "+code+" staat niet in MusicBrainz. Vul de plaat zelf in.");return}
+    const beste=releases.find(r=>r.media?.some(m=>/vinyl/i.test(m.format||"")))||releases[0];
+    await wacht(1100); // max. 1 verzoek per seconde
+    const r=await mb("release/"+beste.id+"?inc=recordings+artist-credits+release-groups");
+    if(verlopen())return;
+    const v=form.elements, artiest=artiestVan(r["artist-credit"]), verzamel=artiest==="Various Artists";
+    const tracks=(r.media||[]).flatMap(m=>m.tracks||[]).map(t=>({titel:t.title,tijd:duur(t.length),artiest:artiestVan(t["artist-credit"])}));
+    const single=r["release-group"]?.["primary-type"]==="Single";
+    v.soort.value=single?"single":"album";
+    v.artiest.value=verzamel?"Diverse artiesten":artiest;
+    v.titel.value=single&&tracks[0]?tracks[0].titel:r.title;
+    v.bkant.value=single?(tracks[1]?.titel||""):"";
+    v.jaar.value=(r.date||"").slice(0,4);
+    v.verzamel.checked=verzamel;
+    $("tracks").replaceChildren(...(tracks.length?tracks:[{}]).map(trackRij));
+    soortKeuze();
+    info("✅ Gevonden. Controleer de gegevens en tik op Opslaan.");
+    try{
+      const h=await fetch("https://coverartarchive.org/release/"+r.id+"/front-500");
+      if(!h.ok) return;
+      const beeld=await verklein(await h.blob());
+      if(verlopen()||v.camera.files[0]||v.hoes.files[0])return;
+      scanHoes=beeld; voorbeeld(beeld);
+    }catch(e){console.warn("Geen hoes",e)}
+  }catch(e){console.warn(e);if(!verlopen())info("⚠️ Zoeken mislukt. Probeer het zo nog eens.")}
+}
+
 function open(p){
   form.reset(); bewerk=p; form.hidden=false; voorbeeld(p?.hoes);
+  scanHoes=""; scanRonde++; $("scanInfo").textContent="";
   form.elements.soort.value=p?soortVan(p):"album";
   form.elements.verzamel.checked=!!p?.verzamel;
   $("tracks").replaceChildren(...(p?.tracks?.length?p.tracks:[{}]).map(trackRij));
@@ -280,7 +370,7 @@ form.onsubmit=async e=>{
     const data={owner:bewerk?.owner||ik.uid,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
       aangeschaft:v.aangeschaft.value,tweedehands:v.tweedehands.checked,
       soort:v.soort.value,verzamel:v.soort.value==="album"&&v.verzamel.checked,tracks:leesTracks(),bkant:v.soort.value==="single"?v.bkant.value.trim():"",
-      hoes:file?await verklein(file):(bewerk?.hoes||"")};
+      hoes:file?await verklein(file):(scanHoes||bewerk?.hoes||"")};
     if(bewerk) await updateDoc(doc(db,"lps",bewerk.id),data);
     else await addDoc(collection(db,"lps"),data);
     sluit(); $("melding").textContent="✅ Opgeslagen.";
