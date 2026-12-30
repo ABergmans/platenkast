@@ -73,6 +73,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
 #gezocht button{display:block;margin-top:8px}
 #net{width:100%;order:4;font-size:.9rem}
 [hidden]{display:none!important}
+#top{position:fixed;left:calc(16px + env(safe-area-inset-left));bottom:calc(16px + env(safe-area-inset-bottom));border-radius:99px;padding:14px 22px;box-shadow:0 6px 20px #0006;z-index:2}
 </style>
 </head>
 <body>
@@ -813,6 +814,14 @@ async function beheer(){
       el("button",{textContent:"🗑️ Verwijder gebruiker",onclick:e=>verwijder(g,alle,e.currentTarget)})
     )):[el("p",{textContent:"Nog geen andere goedgekeurde gebruikers."})]));
 }
+</script>
+<button type="button" id="top" class="primary" aria-label="Terug naar boven" hidden>⬆️ Top</button>
+<script>
+(()=>{
+  const knop=document.getElementById("top");
+  addEventListener("scroll",()=>{knop.hidden=scrollY<400},{passive:true});
+  knop.onclick=()=>scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"});
+})();
 </script>
 </body>
 </html>
