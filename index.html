@@ -72,6 +72,11 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
 #gezocht{padding:12px;border-radius:12px;background:#0d7a72;color:#fff;font-weight:800;white-space:pre-line}
 #gezocht button{display:block;margin-top:8px}
 #net{width:100%;order:4;font-size:.9rem}
+#waardeKnop{display:flex;align-items:center;gap:10px;min-height:44px;font-size:1rem;font-weight:800;cursor:pointer}
+#waarde{-webkit-appearance:none;appearance:none;width:52px;height:30px;flex:none;margin:0;padding:0;border:0;border-radius:99px;background:radial-gradient(circle at 15px,#fff 11px,#8887 12px);cursor:pointer}
+#waarde:checked{background:radial-gradient(circle at calc(100% - 15px),#fff 11px,var(--acc) 12px)}
+.waarde{font-weight:800;margin-top:4px}
+.waarde a{color:inherit;font-weight:400}
 [hidden]{display:none!important}
 #top{position:fixed;left:calc(16px + env(safe-area-inset-left));bottom:calc(16px + env(safe-area-inset-bottom));border-radius:99px;padding:14px 22px;box-shadow:0 6px 20px #0006;z-index:2}
 </style>
@@ -104,6 +109,8 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
         <option value="aangeschaft-op">🛒 Langst in bezit eerst</option>
       </select>
       <input id="zoek" type="search" placeholder="🔍 Zoek artiest, plaat of nummer" aria-label="Zoeken">
+      <label id="waardeKnop"><input id="waarde" type="checkbox" role="switch"> 💶 Toon verkoopwaarde</label>
+      <p id="totaal" role="status" hidden></p>
       <button id="nieuw" class="primary">➕ Plaat</button>
     </div>
     <form id="form" hidden>
@@ -287,6 +294,76 @@ async function koop(p){
 $("kies").onchange=toon;
 $("zoek").oninput=$("drager").onchange=$("filter").onchange=$("sorteer").onchange=teken;
 
+// ---- Verkoopwaarde (Discogs) ----
+const BEWAAR=6*3600e3; // Discogs-gegevens niet langer dan 6 uur bewaren
+let waarden={}, getoond=[], bezig=false, pauzeTot=0;
+try{
+  waarden=JSON.parse(localStorage.getItem("waarden"))||{};
+  $("waarde").checked=localStorage.getItem("toonWaarde")==="1";
+}catch(e){console.warn(e)}
+const sleutel=p=>[p.id,p.dgId,p.barcode,p.artiest,p.titel,dragerVan(p),soortVan(p)].join("|");
+const vers=p=>{const w=waarden[sleutel(p)];return w&&Date.now()-w.t<BEWAAR?w:null};
+const euro=(n,valuta="EUR")=>new Intl.NumberFormat("nl-NL",{style:"currency",currency:valuta}).format(n);
+function vulWaarde(vak,p){
+  const w=vers(p);
+  if(!w){vak.textContent=dgSleutel?"💶 Ophalen…":"💶 Geen Discogs-sleutel";return}
+  vak.textContent=w.bedrag==null?"💶 Onbekend ":"💶 "+(w.richt?"± ":"vanaf ")+euro(w.bedrag,w.valuta)+" ";
+  if(w.id) vak.append(el("a",{href:"https://www.discogs.com/release/"+w.id,target:"_blank",rel:"noopener",textContent:p.dgId?"Discogs":"Discogs (persing gegokt)"}));
+}
+function toonTotaal(){
+  const aan=$("waarde").checked, som={};
+  $("totaal").hidden=!aan;
+  if(!aan) return;
+  let n=0;
+  for(const p of getoond){const w=vers(p);if(w?.bedrag!=null){som[w.valuta]=(som[w.valuta]||0)+w.bedrag;n++}}
+  $("totaal").textContent="💰 Samen ongeveer "+(Object.entries(som).map(([v,b])=>euro(b,v)).join(" + ")||euro(0))+" ("+n+" van "+getoond.length+" met waarde)";
+}
+async function zoekWaarde(p){
+  let id=p.dgId;
+  if(!id){
+    const q=[/^diverse/i.test(p.artiest||"")?"":p.artiest,p.titel].filter(Boolean).join(" ");
+    const zoek=p.barcode?{barcode:p.barcode}:{q,format:{vinyl:"Vinyl",cd:"CD",cassette:"Cassette"}[dragerVan(p)]};
+    const {results=[]}=await dg("database/search",{type:"release",per_page:25,...zoek});
+    const single=soortVan(p)==="single";
+    const punten=r=>(r.country==="Netherlands"?1:0)+(dragerUit(r.format||[])===dragerVan(p)?4:0)+
+      ((r.format||[]).some(f=>f==="Single"||f==='7"')===single?2:0);
+    id=results.sort((a,b)=>punten(b)-punten(a))[0]?.id;
+    if(!id) return {bedrag:null};
+    await wacht(1100);
+  }
+  // Richtprijs voor staat VG+ (alleen met ingevulde verkopersinstellingen), anders laagste vraagprijs
+  const richt=(await dg("marketplace/price_suggestions/"+id).catch(()=>null))?.["Very Good Plus (VG+)"];
+  if(richt) return {id,bedrag:richt.value,valuta:richt.currency,richt:true};
+  await wacht(1100);
+  const laag=(await dg("marketplace/stats/"+id,{curr_abbr:"EUR"})).lowest_price;
+  return {id,bedrag:laag?.value??null,valuta:laag?.currency};
+}
+// Eén plaat tegelijk: Discogs staat ongeveer 60 verzoeken per minuut toe
+async function haalWaarden(){
+  if(bezig) return;
+  bezig=true;
+  try{
+    let p;
+    while($("waarde").checked&&dgSleutel&&Date.now()>pauzeTot&&(p=getoond.find(x=>!vers(x)))){
+      waarden[sleutel(p)]={...await zoekWaarde(p),t:Date.now()};
+      try{localStorage.setItem("waarden",JSON.stringify(waarden))}catch(e){console.warn(e)}
+      const vak=document.querySelector('.waarde[data-id="'+p.id+'"]');
+      if(vak) vulWaarde(vak,p);
+      toonTotaal();
+      await wacht(1100);
+    }
+  }catch(e){
+    console.warn(e);
+    pauzeTot=Date.now()+60000;
+    $("totaal").textContent="⚠️ Ophalen mislukt ("+e.message+"). Zet de knop na een minuut uit en weer aan.";
+  }
+  bezig=false;
+}
+$("waarde").onchange=()=>{
+  try{localStorage.setItem("toonWaarde",$("waarde").checked?"1":"0")}catch(e){console.warn(e)}
+  teken();
+};
+
 function teken(){
   const q=$("zoek").value.toLowerCase();
   const deel=lijst.filter(p=>!!p.wens===wensen);
@@ -307,6 +384,9 @@ function teken(){
       el("b",{textContent:p.titel}), el("div",{textContent:p.bkant?"🔄 B: "+p.bkant:""}),el("div",{textContent:soortVan(p)==="single"?"🔸 Single":"💽 Album"}),el("div",{textContent:DRAGERS[dragerVan(p)]}),el("div",{textContent:p.artiest?"🎤 "+p.artiest:""}),
       el("div",{textContent:[p.jaar?"📅 "+p.jaar:"",p.tweedehands?"♻️ 2e hands":""].filter(Boolean).join(" · ")}),
       el("div",{textContent:p.aangeschaft?"🛒 "+p.aangeschaft.split("-").reverse().join("-"):""}));
+    if($("waarde").checked){
+      const vak=el("div",{className:"waarde"}); vak.dataset.id=p.id; vulWaarde(vak,p); info.append(vak);
+    }
     if(soortVan(p)==="album") info.append(el("button",{textContent:"🎵 Nummers ("+(p.tracks?.length||0)+")",onclick:()=>toonDetail(p)}));
     if(p.wens&&(p.owner===ik.uid||admin)) info.append(el("button",{textContent:"✅ Gekocht",className:"primary",onclick:()=>koop(p)}));
     if(p.owner===ik.uid||admin) info.append(
@@ -316,6 +396,7 @@ function teken(){
     if(soortVan(p)==="album") beeld.onclick=()=>toonDetail(p);
     return el("article",{className:"lp"},beeld,info);
   }));
+  getoond=zicht; toonTotaal(); haalWaarden();
 }
 
 const soortVan=p=>p.soort||"album";
@@ -327,7 +408,7 @@ const dragerNaam=p=>DRAGERS[dragerVan(p)].split(" ")[1];
 const dragerUit=namen=>{const t=namen.join(" ");return /vinyl/i.test(t)?"vinyl":/cassette/i.test(t)?"cassette":/\bCD/.test(t)?"cd":""};
 
 // ---- Dubbelcheck ----
-let scanCode="";
+let scanCode="", scanDg="";
 const norm=t=>{
   const s=String(t||"").normalize("NFD").replace(/\p{M}/gu,"").toLowerCase().replace(/\(\d+\)|\*/g,"").trim();
   return s.replace(/^(the|de|het) /,"").replace(/&| and | en /g," ").replace(/[^\p{L}\p{N}]+/gu,"")||s;
@@ -495,6 +576,7 @@ async function laadSleutel(){
       if(oud){await setDoc(ref,{token:oud});dgSleutel=oud}
     }
     $("dgToken").value=admin?dgSleutel:"";
+    if($("waarde").checked) teken();
   }catch(e){console.warn("Discogs-sleutel niet geladen",e)}
 }
 $("dgToken").onchange=async()=>{
@@ -531,6 +613,7 @@ async function dgKies(keus,verlopen){
   try{
     const r=await dg("releases/"+keus.id);
     if(verlopen())return;
+    scanDg=keus.id;
     const tracks=(r.tracklist||[]).filter(t=>t.type_==="track").map(t=>({titel:t.title,tijd:t.duration,artiest:schoon(t.artists||r.artists)}));
     const soorten=(r.formats||[]).flatMap(f=>f.descriptions||[]);
     vul({drager:dragerUit((r.formats||[]).map(f=>f.name)),single:soorten.includes("Single")||(soorten.includes('7"')&&tracks.length<=2),artiest:schoon(r.artists),titel:r.title,jaar:r.year||"",tracks});
@@ -580,7 +663,7 @@ async function gevonden(ruw){
   if(code.length<3){$("scanStatus").textContent="Dat nummer is te kort.";return}
   $("scan").close(); stopCamera();
   $("code").value=code;
-  scanCode=barcode?code:""; checkDubbel();
+  scanCode=barcode?code:""; scanDg=""; checkDubbel();
   const ronde=++scanRonde, info=t=>$("scanInfo").textContent=t;
   const verlopen=()=>ronde!==scanRonde||form.hidden;
   if(!navigator.onLine){info("📴 Geen bereik. "+(barcode?"De barcode is vergeleken met de bewaarde kast en verlanglijst. ":"")+"Typ artiest en titel om ook daarop te controleren.");return}
@@ -614,7 +697,7 @@ async function gevonden(ruw){
 
 function open(p){
   form.reset(); bewerk=p; form.hidden=false; voorbeeld(p?.hoes);
-  scanHoes=""; scanCode=p?.barcode||""; scanRonde++; $("code").value=""; $("scanInfo").textContent="";
+  scanHoes=""; scanCode=p?.barcode||""; scanDg=p?.dgId||""; scanRonde++; $("code").value=""; $("scanInfo").textContent="";
   form.elements.soort.value=p?soortVan(p):"album";
   form.elements.drager.value=p?dragerVan(p):"vinyl";
   form.elements.verzamel.checked=!!p?.verzamel;
@@ -648,7 +731,7 @@ form.onsubmit=async e=>{
   const knop=e.submitter; knop.disabled=true;
   try{
     const v=form.elements, file=v.camera.files[0]||v.hoes.files[0];
-    const data={wens,owner:bewerk?.owner||$("kies").value,barcode:scanCode,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
+    const data={wens,owner:bewerk?.owner||$("kies").value,barcode:scanCode,dgId:scanDg,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
       aangeschaft:v.aangeschaft.value,tweedehands:v.tweedehands.checked,
       drager:v.drager.value,soort:v.soort.value,verzamel:v.soort.value==="album"&&v.verzamel.checked,tracks:leesTracks(),bkant:v.soort.value==="single"?v.bkant.value.trim():"",
       hoes:file?await verklein(file):(scanHoes||bewerk?.hoes||"")};
