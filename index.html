@@ -310,14 +310,14 @@ try{
   waarden=JSON.parse(localStorage.getItem("waarden"))||{};
   $("waarde").checked=localStorage.getItem("toonWaarde")==="1";
 }catch(e){console.warn(e)}
-const sleutel=p=>[p.id,p.dgId,p.barcode,p.artiest,p.titel,dragerVan(p),soortVan(p)].join("|");
+const sleutel=p=>["v2",p.id,p.catno,p.dgId,p.barcode,p.artiest,p.titel,dragerVan(p),soortVan(p)].join("|");
 const vers=p=>{const w=waarden[sleutel(p)];return w&&Date.now()-w.t<BEWAAR?w:null};
 const euro=(n,valuta="EUR")=>new Intl.NumberFormat("nl-NL",{style:"currency",currency:valuta}).format(n);
 function vulWaarde(vak,p){
   const w=vers(p);
   if(!w){vak.textContent=dgSleutel?"💶 Ophalen…":"💶 Geen Discogs-sleutel";return}
-  vak.textContent=w.bedrag==null?"💶 Onbekend ":"💶 "+(w.richt?"± ":"vanaf ")+euro(w.bedrag,w.valuta)+" ";
-  if(w.id) vak.append(el("a",{href:"https://www.discogs.com/release/"+w.id,target:"_blank",rel:"noopener",textContent:p.dgId?"Discogs":"Discogs (persing gegokt)"}));
+  vak.textContent=w.geenNr?"💶 Onbekend: nummer niet bij deze plaat gevonden":w.bedrag==null?"💶 Onbekend ":"💶 "+(w.richt?"± ":"vanaf ")+euro(w.bedrag,w.valuta)+" ";
+  if(w.id) vak.append(el("a",{href:"https://www.discogs.com/release/"+w.id,target:"_blank",rel:"noopener",textContent:w.klopt?"Discogs ✅ nummer klopt":p.dgId&&!p.catno?"Discogs":"Discogs (persing gegokt)"}));
 }
 function toonTotaal(){
   const aan=$("waarde").checked, som={};
@@ -327,25 +327,37 @@ function toonTotaal(){
   for(const p of getoond){const w=vers(p);if(w?.bedrag!=null){som[w.valuta]=(som[w.valuta]||0)+w.bedrag;n++}}
   $("totaal").textContent="💰 Samen ongeveer "+(Object.entries(som).map(([v,b])=>euro(b,v)).join(" + ")||euro(0))+" ("+n+" van "+getoond.length+" met waarde)";
 }
+const kaal=t=>String(t||"").normalize("NFD").toLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
 async function zoekWaarde(p){
-  let id=p.dgId;
+  const nr=kaal(p.catno);
+  let id=p.dgId, klopt=false;
+  if(id&&nr){ // hoort de bewaarde uitgave bij dit nummer?
+    const uit=await dg("releases/"+id);
+    klopt=(uit.labels||[]).some(l=>kaal(l.catno)===nr);
+    if(!klopt) id="";
+    await wacht(1100);
+  }
   if(!id){
     const q=[/^diverse/i.test(p.artiest||"")?"":p.artiest,p.titel].filter(Boolean).join(" ");
-    const zoek=p.barcode?{barcode:p.barcode}:{q,format:{vinyl:"Vinyl",cd:"CD",cassette:"Cassette"}[dragerVan(p)]};
-    const {results=[]}=await dg("database/search",{type:"release",per_page:25,...zoek});
+    const zoek=nr?{catno:p.catno}:p.barcode?{barcode:p.barcode}:{q,format:{vinyl:"Vinyl",cd:"CD",cassette:"Cassette"}[dragerVan(p)]};
+    let {results=[]}=await dg("database/search",{type:"release",per_page:50,...zoek});
+    // Hetzelfde nummer komt bij meerdere labels voor: titel of artiest moet ook kloppen
+    if(nr) results=results.filter(r=>kaal(r.catno)===nr&&
+      [p.titel,p.artiest].some(t=>kaal(t)&&kaal(r.title).includes(kaal(t))));
     const single=soortVan(p)==="single";
     const punten=r=>(r.country==="Netherlands"?1:0)+(dragerUit(r.format||[])===dragerVan(p)?4:0)+
       ((r.format||[]).some(f=>f==="Single"||f==='7"')===single?2:0);
     id=results.sort((a,b)=>punten(b)-punten(a))[0]?.id;
-    if(!id) return {bedrag:null};
+    if(!id) return {bedrag:null,geenNr:!!nr};
+    klopt=!!nr;
     await wacht(1100);
   }
   // Richtprijs voor staat VG+ (alleen met ingevulde verkopersinstellingen), anders laagste vraagprijs
   const richt=(await dg("marketplace/price_suggestions/"+id).catch(()=>null))?.["Very Good Plus (VG+)"];
-  if(richt) return {id,bedrag:richt.value,valuta:richt.currency,richt:true};
+  if(richt) return {id,klopt,bedrag:richt.value,valuta:richt.currency,richt:true};
   await wacht(1100);
   const laag=(await dg("marketplace/stats/"+id,{curr_abbr:"EUR"})).lowest_price;
-  return {id,bedrag:laag?.value??null,valuta:laag?.currency};
+  return {id,klopt,bedrag:laag?.value??null,valuta:laag?.currency};
 }
 // Eén plaat tegelijk: Discogs staat ongeveer 60 verzoeken per minuut toe
 async function haalWaarden(){
