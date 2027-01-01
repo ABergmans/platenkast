@@ -77,6 +77,11 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
 #waarde:checked{background:radial-gradient(circle at calc(100% - 15px),#fff 11px,var(--acc) 12px)}
 .waarde{font-weight:800;margin-top:4px}
 .waarde a{color:inherit;font-weight:400}
+#sorteerblok summary{display:flex;justify-content:space-between;align-items:center;min-height:44px;padding:9px 12px;background:var(--card);border:2px solid #a45bd655;border-radius:14px;font-size:16px;font-weight:800;cursor:pointer;list-style:none}
+#sorteerblok summary::-webkit-details-marker{display:none}
+#sorteerblok summary::after{content:"▾"}
+#sorteerblok[open] summary::after{content:"▴"}
+#sorteerblok select{display:block;width:100%;margin-top:8px}
 [hidden]{display:none!important}
 #top{position:fixed;left:calc(16px + env(safe-area-inset-left));bottom:calc(16px + env(safe-area-inset-bottom));border-radius:99px;padding:14px 22px;box-shadow:0 6px 20px #0006;z-index:2}
 </style>
@@ -99,6 +104,8 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
     <div id="bar">
       <div id="tabs"><button type="button" id="tabKast" aria-pressed="true">💿 Kast</button><button type="button" id="tabWens" aria-pressed="false">⭐ Verlanglijst</button></div>
       <select id="kies" aria-label="Verzameling"></select>
+      <details id="sorteerblok">
+        <summary>↕️ Sorteren en filteren</summary>
       <select id="drager" aria-label="Drager"><option value="">📀 Alle dragers</option><option value="vinyl">⚫ Vinyl</option><option value="cd">💿 CD</option><option value="cassette">📼 Cassette</option></select>
       <select id="filter" aria-label="Soort"><option value="">💽 Alles</option><option value="album">Albums</option><option value="single">Singles</option></select>
       <select id="sorteer" aria-label="Sorteren">
@@ -108,6 +115,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
         <option value="aangeschaft-af">🛒 Laatst aangeschaft eerst</option>
         <option value="aangeschaft-op">🛒 Langst in bezit eerst</option>
       </select>
+      </details>
       <input id="zoek" type="search" placeholder="🔍 Zoek artiest, plaat of nummer" aria-label="Zoeken">
       <label id="waardeKnop"><input id="waarde" type="checkbox" role="switch"> 💶 Toon verkoopwaarde</label>
       <p id="totaal" role="status" hidden></p>
@@ -131,6 +139,7 @@ header{padding-left:calc(env(safe-area-inset-left) + 74px);min-height:calc(env(s
       <label>🎤 Artiest (optioneel)<input name="artiest"></label>
       <label>💿 Naam van de plaat<input name="titel" required></label>
       <label id="bdeel" hidden>🔄 B-kant (optioneel)<input name="bkant"></label>
+      <label>🔢 Albumnummer (catalogusnummer)<input name="catno" autocomplete="off"></label>
       <label>📅 Jaartal<input name="jaar" type="number" inputmode="numeric" min="1900" max="2100"></label>
       <label id="koopdeel">🛒 Aanschafdatum<input name="aangeschaft" type="date"></label>
       <div>📸 Hoes (optioneel)
@@ -368,7 +377,7 @@ function teken(){
   const q=$("zoek").value.toLowerCase();
   const deel=lijst.filter(p=>!!p.wens===wensen);
   const zicht=deel.filter(p=>(!$("drager").value||dragerVan(p)===$("drager").value)&&(!$("filter").value||soortVan(p)===$("filter").value)&&
-    [p.artiest,p.titel,p.bkant,...(p.tracks||[]).flatMap(t=>[t.titel,t.artiest])].join(" ").toLowerCase().includes(q));
+    [p.artiest,p.titel,p.bkant,p.catno,...(p.tracks||[]).flatMap(t=>[t.titel,t.artiest])].join(" ").toLowerCase().includes(q));
   const [veld,richting]=$("sorteer").value.split("-");
   if(richting) zicht.sort((a,b)=>{ // zonder jaartal of datum: achteraan
     const x=String(a[veld]||""),y=String(b[veld]||"");
@@ -381,7 +390,7 @@ function teken(){
     (!zicht.length?" · 🙈 Geen platen gevonden.":zicht.length<deel.length?" · "+zicht.length+" getoond":"");
   $("kast").replaceChildren(...zicht.map(p=>{
     const info=el("div",{className:"info"},
-      el("b",{textContent:p.titel}), el("div",{textContent:p.bkant?"🔄 B: "+p.bkant:""}),el("div",{textContent:soortVan(p)==="single"?"🔸 Single":"💽 Album"}),el("div",{textContent:DRAGERS[dragerVan(p)]}),el("div",{textContent:p.artiest?"🎤 "+p.artiest:""}),
+      el("b",{textContent:p.titel}), el("div",{textContent:p.catno?"🔢 "+p.catno:""}), el("div",{textContent:p.bkant?"🔄 B: "+p.bkant:""}),el("div",{textContent:soortVan(p)==="single"?"🔸 Single":"💽 Album"}),el("div",{textContent:DRAGERS[dragerVan(p)]}),el("div",{textContent:p.artiest?"🎤 "+p.artiest:""}),
       el("div",{textContent:[p.jaar?"📅 "+p.jaar:"",p.tweedehands?"♻️ 2e hands":""].filter(Boolean).join(" · ")}),
       el("div",{textContent:p.aangeschaft?"🛒 "+p.aangeschaft.split("-").reverse().join("-"):""}));
     if($("waarde").checked){
@@ -468,7 +477,7 @@ function leesTracks(){
 function toonDetail(p){
   const lijstje=(p.tracks||[]).map(t=>el("li",{},el("b",{textContent:t.titel}),
     el("div",{textContent:[t.artiest,t.tijd?"⏱️ "+t.tijd:""].filter(Boolean).join(" · ")})));
-  $("detail").replaceChildren(el("h2",{textContent:p.titel}),el("p",{textContent:p.artiest}),
+  $("detail").replaceChildren(el("h2",{textContent:p.titel}),el("p",{textContent:p.artiest}),el("p",{textContent:p.catno?"🔢 "+p.catno:""}),
     lijstje.length?el("ol",{},...lijstje):el("p",{textContent:"Nog geen nummers ingevuld."}),
     el("button",{textContent:"✖️ Sluiten",className:"primary",onclick:()=>$("detail").close()}));
   $("detail").showModal();
@@ -592,7 +601,7 @@ async function dg(pad,params={}){
   if(!r.ok) throw new Error(r.status===401?"Discogs-sleutel klopt niet":"Discogs "+r.status);
   return r.json();
 }
-function vul({drager,single,artiest,titel,jaar,tracks}){
+function vul({drager,single,artiest,titel,jaar,tracks,catno}){
   const v=form.elements, verzamel=/^various/i.test(artiest);
   if(drager) v.drager.value=drager;
   v.soort.value=single?"single":"album";
@@ -600,6 +609,7 @@ function vul({drager,single,artiest,titel,jaar,tracks}){
   v.titel.value=single&&tracks[0]?tracks[0].titel:titel;
   v.bkant.value=single?(tracks[1]?.titel||""):"";
   v.jaar.value=jaar||"";
+  v.catno.value=catno&&catno!=="none"?catno:scanCode?"":$("code").value;
   v.verzamel.checked=verzamel;
   $("tracks").replaceChildren(...(tracks.length?tracks:[{}]).map(trackRij));
   soortKeuze();
@@ -616,7 +626,7 @@ async function dgKies(keus,verlopen){
     scanDg=keus.id;
     const tracks=(r.tracklist||[]).filter(t=>t.type_==="track").map(t=>({titel:t.title,tijd:t.duration,artiest:schoon(t.artists||r.artists)}));
     const soorten=(r.formats||[]).flatMap(f=>f.descriptions||[]);
-    vul({drager:dragerUit((r.formats||[]).map(f=>f.name)),single:soorten.includes("Single")||(soorten.includes('7"')&&tracks.length<=2),artiest:schoon(r.artists),titel:r.title,jaar:r.year||"",tracks});
+    vul({catno:r.labels?.[0]?.catno,drager:dragerUit((r.formats||[]).map(f=>f.name)),single:soorten.includes("Single")||(soorten.includes('7"')&&tracks.length<=2),artiest:schoon(r.artists),titel:r.title,jaar:r.year||"",tracks});
     const url=keus.cover_image;
     if(!url||url.includes("spacer.gif")||form.elements.camera.files[0]||form.elements.hoes.files[0])return;
     let beeld=url; // lukt verkleinen niet, dan de link bewaren
@@ -683,7 +693,7 @@ async function gevonden(ruw){
     const r=await mb("release/"+beste.id+"?inc=recordings+artist-credits+release-groups");
     if(verlopen())return;
     const tracks=(r.media||[]).flatMap(m=>m.tracks||[]).map(t=>({titel:t.title,tijd:duur(t.length),artiest:artiestVan(t["artist-credit"])}));
-    vul({drager:dragerUit((r.media||[]).map(m=>m.format||"")),single:r["release-group"]?.["primary-type"]==="Single",artiest:artiestVan(r["artist-credit"]),titel:r.title,jaar:(r.date||"").slice(0,4),tracks});
+    vul({catno:r["label-info"]?.[0]?.["catalog-number"],drager:dragerUit((r.media||[]).map(m=>m.format||"")),single:r["release-group"]?.["primary-type"]==="Single",artiest:artiestVan(r["artist-credit"]),titel:r.title,jaar:(r.date||"").slice(0,4),tracks});
     const v=form.elements;
     try{
       const h=await fetch("https://coverartarchive.org/release/"+r.id+"/front-500");
@@ -703,7 +713,7 @@ function open(p){
   form.elements.verzamel.checked=!!p?.verzamel;
   $("tracks").replaceChildren(...(p?.tracks?.length?p.tracks:[{}]).map(trackRij));
   soortKeuze();
-  if(p) for(const k of ["artiest","titel","bkant","jaar","aangeschaft"]) form.elements[k].value=p[k]||"";
+  if(p) for(const k of ["catno","artiest","titel","bkant","jaar","aangeschaft"]) form.elements[k].value=p[k]||"";
   if(p) form.tweedehands.checked=p.tweedehands;
   const wens=p?!!p.wens:wensen;
   $("koopdeel").hidden=$("handdeel").hidden=wens;
@@ -731,7 +741,7 @@ form.onsubmit=async e=>{
   const knop=e.submitter; knop.disabled=true;
   try{
     const v=form.elements, file=v.camera.files[0]||v.hoes.files[0];
-    const data={wens,owner:bewerk?.owner||$("kies").value,barcode:scanCode,dgId:scanDg,artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
+    const data={wens,owner:bewerk?.owner||$("kies").value,barcode:scanCode,dgId:scanDg,catno:v.catno.value.trim(),artiest:v.artiest.value.trim(),titel:v.titel.value.trim(),jaar:v.jaar.value,
       aangeschaft:v.aangeschaft.value,tweedehands:v.tweedehands.checked,
       drager:v.drager.value,soort:v.soort.value,verzamel:v.soort.value==="album"&&v.verzamel.checked,tracks:leesTracks(),bkant:v.soort.value==="single"?v.bkant.value.trim():"",
       hoes:file?await verklein(file):(scanHoes||bewerk?.hoes||"")};
@@ -799,14 +809,14 @@ async function backup(){
       }catch(e){console.warn("Hoes niet opgehaald",p.titel,e);foto="";mis++}
       platen.push({...p,hoesBestand:foto});
       rijen.push("<tr><td>"+(foto?'<img src="'+veilig(foto)+'" width="100" alt="">':"")+"</td>"+
-        [namen[p.owner],dragerNaam(p),soortVan(p),p.artiest,p.titel,p.bkant,p.jaar,p.aangeschaft,p.wens?"Gezocht":p.tweedehands?"2e hands":"",
+        [namen[p.owner],dragerNaam(p),soortVan(p),p.artiest,p.titel,p.catno,p.bkant,p.jaar,p.aangeschaft,p.wens?"Gezocht":p.tweedehands?"2e hands":"",
           (p.tracks||[]).map(t=>t.titel).join(", ")].map(c=>"<td>"+veilig(c)+"</td>").join("")+"</tr>");
     }
     bestanden["platenkast.json"]=strToU8(JSON.stringify({gemaakt:new Date().toISOString(),
       gebruikers:wie.map(g=>({id:g.id,naam:g.naam,email:g.email,mag:g.mag||[]})),platen},null,1));
     bestanden["overzicht.html"]=strToU8('<!DOCTYPE html><meta charset="utf-8"><title>Platenkast back-up</title>'+
       "<style>body{font-family:sans-serif}td,th{border-bottom:1px solid #ccc;padding:6px;text-align:left}</style><table><tr>"+
-      ["Hoes","Eigenaar","Drager","Soort","Artiest","Plaat","B-kant","Jaar","Aangeschaft","Staat","Nummers"].map(k=>"<th>"+k+"</th>").join("")+
+      ["Hoes","Eigenaar","Drager","Soort","Artiest","Plaat","Albumnummer","B-kant","Jaar","Aangeschaft","Staat","Nummers"].map(k=>"<th>"+k+"</th>").join("")+
       "</tr>"+rijen.join("")+"</table>");
     const url=URL.createObjectURL(new Blob([zipSync(bestanden)],{type:"application/zip"}));
     el("a",{href:url,download:"platenkast-backup-"+new Date().toLocaleDateString("sv")+".zip"}).click();
